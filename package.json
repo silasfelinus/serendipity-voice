@@ -1,0 +1,19 @@
+{
+  "name": "serendipity-voice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Voice runtime for the Serendipity Alexa Integration surface.",
+  "scripts": {
+    "parse": "tsx src/voice-router.ts",
+    "test": "tsx src/voice-router.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.3",
+    "typescript": "^5.8.3"
+  }
+}
