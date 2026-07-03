@@ -188,14 +188,16 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
 
   if (request.domain === 'project') {
     const match = firstMatch(normalizedText, projectPatterns)
-    request.projectSlug = slugify(match?.groups?.project)
+    const projectSlug = slugify(match?.groups?.project)
+    if (projectSlug) request.projectSlug = projectSlug
     request.userIntent = match?.groups?.intent?.trim() || normalizedText
     if (!request.projectSlug) return withConfirmation(request, 'Which project should I use?')
   }
 
   if (request.domain === 'character') {
     const match = firstMatch(normalizedText, characterPatterns)
-    request.characterSlug = slugify(match?.groups?.character)
+    const characterSlug = slugify(match?.groups?.character)
+    if (characterSlug) request.characterSlug = characterSlug
     request.userIntent = match?.groups?.intent?.trim() || normalizedText
     if (!request.characterSlug) return withConfirmation(request, 'Which character should answer?')
   }
@@ -203,18 +205,21 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
   if (request.domain === 'dream') {
     const match = firstMatch(normalizedText, dreamPatterns)
     const dreamParts = [match?.groups?.genre, match?.groups?.location].filter(Boolean).join(' ')
-    request.dreamSlug = slugify(match?.groups?.dream || dreamParts)
+    const dreamSlug = slugify(match?.groups?.dream || dreamParts)
+    if (dreamSlug) request.dreamSlug = dreamSlug
   }
 
   if (request.domain === 'music') {
     const match = firstMatch(normalizedText, musicPatterns)
-    request.musicTarget = match?.groups?.music?.trim()
+    const musicTarget = match?.groups?.music?.trim()
+    if (musicTarget) request.musicTarget = musicTarget
     if (!request.musicTarget) return withConfirmation(request, 'What should I play?')
   }
 
   if (request.domain === 'art') {
     const match = firstMatch(normalizedText, artPatterns)
-    request.artPrompt = match?.groups?.prompt?.trim()
+    const artPrompt = match?.groups?.prompt?.trim()
+    if (artPrompt) request.artPrompt = artPrompt
     if (!request.artPrompt) return withConfirmation(request, 'What should the art show?')
   }
 
