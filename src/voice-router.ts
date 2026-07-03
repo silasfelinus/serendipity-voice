@@ -1,0 +1,231 @@
+export type VoiceDomain = 'chat' | 'character' | 'dream' | 'art' | 'music' | 'project' | 'unknown'
+
+export type SerendipityVoiceRequest = {
+  rawText: string
+  normalizedText: string
+  domain: VoiceDomain
+  userIntent: string
+  requiresConfirmation: boolean
+  clarification?: string
+  blockedReason?: string
+  projectSlug?: string
+  dreamSlug?: string
+  characterSlug?: string
+  musicTarget?: string
+  artPrompt?: string
+}
+
+const blockedActions = [
+  'approve',
+  'merge',
+  'publish',
+  'release',
+  'spend',
+  'buy',
+  'purchase',
+  'delete',
+  'rename',
+  'force push',
+  'force-push',
+]
+
+const safeReads = [
+  'pending approvals',
+  'summarize approvals',
+  'human gates',
+  'approval gates',
+]
+
+const projectPatterns = [
+  /\bgoal of (?<project>[a-z0-9][a-z0-9 _-]*)\b/i,
+  /\bnext for (?<project>[a-z0-9][a-z0-9 _-]*)\b/i,
+  /\bwork on (?<project>[a-z0-9][a-z0-9 _-]*)\b/i,
+  /\bmove (?<project>[a-z0-9][a-z0-9 _-]*) forward\b/i,
+  /\bdraft a task for (?<project>[a-z0-9][a-z0-9 _-]*) to (?<intent>.+)$/i,
+]
+
+const characterPatterns = [
+  /\bask (?<character>[a-z0-9][a-z0-9_-]*) (?<intent>.+)$/i,
+  /\bhave (?<character>.+?) (?<intent>(?:explain|tell|answer|describe|summarize|help)\b.+)$/i,
+]
+
+const dreamPatterns = [
+  /\bstart (?:a |an )?(?<genre>[a-z0-9][a-z0-9 _-]*) story in (?<location>[a-z0-9][a-z0-9 _-]*)\b/i,
+  /\bcontinue (?:the )?(?<dream>[a-z0-9][a-z0-9 _-]*) dream\b/i,
+  /\btell (?:me )?(?:a |an )?(?<genre>[a-z0-9][a-z0-9 _-]*) story\b/i,
+]
+
+const musicPatterns = [
+  /\bplay (?<music>[a-z0-9][a-z0-9 _'\-.]*)$/i,
+  /\bput on (?<music>[a-z0-9][a-z0-9 _'\-.]*)$/i,
+]
+
+const artPatterns = [
+  /\b(?:generate|make|create|draw|render) (?:an? )?(?:image|art|picture|illustration) (?:of |for |showing )?(?<prompt>.+)$/i,
+  /\bart prompt (?<prompt>.+)$/i,
+]
+
+export function slugify(value?: string): string | undefined {
+  if (!value) return undefined
+  const slug = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  return slug || undefined
+}
+
+export function stripSerendipityPrefix(rawText: string): string {
+  const text = rawText.trim().replace(/\s+/g, ' ')
+  const lowered = text.toLowerCase()
+  const prefixes = [
+    'alexa, ask serendipity to ',
+    'alexa ask serendipity to ',
+    'ask serendipity to ',
+    'alexa, open serendipity and ',
+    'alexa open serendipity and ',
+    'open serendipity and ',
+    'serendipity: ',
+    'serendipity, ',
+    'serendipity ',
+  ]
+
+  for (const prefix of prefixes) {
+    if (lowered.startsWith(prefix)) return text.slice(prefix.length).trim()
+  }
+
+  if (['serendipity', 'alexa, open serendipity', 'alexa open serendipity', 'open serendipity'].includes(lowered)) {
+    return ''
+  }
+
+  return text
+}
+
+function getBlockedReason(text: string): string | undefined {
+  const lowered = text.toLowerCase()
+  if (safeReads.some((phrase) => lowered.includes(phrase))) return undefined
+  if (!blockedActions.some((action) => lowered.includes(action))) return undefined
+  return 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.'
+}
+
+function getDomainMatches(text: string): Set<VoiceDomain> {
+  const lowered = text.toLowerCase()
+  const matches = new Set<VoiceDomain>()
+
+  if (artPatterns.some((pattern) => pattern.test(text)) || ['generate art', 'make art', 'create art', 'image prompt'].some((term) => lowered.includes(term))) {
+    matches.add('art')
+  }
+
+  if (musicPatterns.some((pattern) => pattern.test(text))) matches.add('music')
+  if (dreamPatterns.some((pattern) => pattern.test(text)) || lowered.includes('story') || lowered.includes('dream')) matches.add('dream')
+  if (characterPatterns.some((pattern) => pattern.test(text)) || lowered.includes('character')) matches.add('character')
+  if (projectPatterns.some((pattern) => pattern.test(text)) || ['project', 'waypoint', 'roadmap', 'task for', 'what is next', "what's next", 'goal of'].some((term) => lowered.includes(term))) matches.add('project')
+
+  if (matches.size === 0 && ['ask ami', 'chat', 'talk to', 'question', 'explain', 'why', 'how do i', 'what is'].some((term) => lowered.includes(term))) {
+    matches.add('chat')
+  }
+
+  return matches
+}
+
+function firstMatch(text: string, patterns: RegExp[]): RegExpExecArray | undefined {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text)
+    if (match) return match
+  }
+  return undefined
+}
+
+function withConfirmation(request: SerendipityVoiceRequest, clarification: string): SerendipityVoiceRequest {
+  return { ...request, requiresConfirmation: true, clarification }
+}
+
+export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceRequest {
+  const normalizedText = stripSerendipityPrefix(rawText)
+
+  if (!normalizedText) {
+    return {
+      rawText,
+      normalizedText,
+      domain: 'unknown',
+      userIntent: '',
+      requiresConfirmation: true,
+      clarification: 'What would you like Serendipity to do?',
+    }
+  }
+
+  const blockedReason = getBlockedReason(normalizedText)
+  const matches = getDomainMatches(normalizedText)
+
+  if (blockedReason) {
+    const domain = matches.size === 1 ? [...matches][0] : 'unknown'
+    return {
+      rawText,
+      normalizedText,
+      domain: domain ?? 'unknown',
+      userIntent: normalizedText,
+      requiresConfirmation: true,
+      clarification: 'I can draft or summarize that, but I need a safer review path before doing it.',
+      blockedReason,
+    }
+  }
+
+  if (matches.size > 1) {
+    return {
+      rawText,
+      normalizedText,
+      domain: 'unknown',
+      userIntent: normalizedText,
+      requiresConfirmation: true,
+      clarification: 'Do you want chat, a character, a dream story, art, music, or project work?',
+    }
+  }
+
+  const domain = matches.size === 1 ? [...matches][0] : 'unknown'
+  const request: SerendipityVoiceRequest = {
+    rawText,
+    normalizedText,
+    domain: domain ?? 'unknown',
+    userIntent: normalizedText,
+    requiresConfirmation: false,
+  }
+
+  if (request.domain === 'project') {
+    const match = firstMatch(normalizedText, projectPatterns)
+    request.projectSlug = slugify(match?.groups?.project)
+    request.userIntent = match?.groups?.intent?.trim() || normalizedText
+    if (!request.projectSlug) return withConfirmation(request, 'Which project should I use?')
+  }
+
+  if (request.domain === 'character') {
+    const match = firstMatch(normalizedText, characterPatterns)
+    request.characterSlug = slugify(match?.groups?.character)
+    request.userIntent = match?.groups?.intent?.trim() || normalizedText
+    if (!request.characterSlug) return withConfirmation(request, 'Which character should answer?')
+  }
+
+  if (request.domain === 'dream') {
+    const match = firstMatch(normalizedText, dreamPatterns)
+    const dreamParts = [match?.groups?.genre, match?.groups?.location].filter(Boolean).join(' ')
+    request.dreamSlug = slugify(match?.groups?.dream || dreamParts)
+  }
+
+  if (request.domain === 'music') {
+    const match = firstMatch(normalizedText, musicPatterns)
+    request.musicTarget = match?.groups?.music?.trim()
+    if (!request.musicTarget) return withConfirmation(request, 'What should I play?')
+  }
+
+  if (request.domain === 'art') {
+    const match = firstMatch(normalizedText, artPatterns)
+    request.artPrompt = match?.groups?.prompt?.trim()
+    if (!request.artPrompt) return withConfirmation(request, 'What should the art show?')
+  }
+
+  if (request.domain === 'unknown') {
+    return withConfirmation(request, 'Do you want chat, a character, a dream story, art, music, or project work?')
+  }
+
+  return request
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const rawText = process.argv.slice(2).join(' ')
+  console.log(JSON.stringify(parseSerendipityVoiceRequest(rawText), null, 2))
+}
