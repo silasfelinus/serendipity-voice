@@ -67,6 +67,15 @@ npm run handle -- "Serendipity: ask AMI why my relay is cranky"
 npm run handle -- "Serendipity: generate art of a robot fox painting a portal"
 ```
 
+Local web UI:
+
+```bash
+npm run dev:web
+# then open http://localhost:4173
+```
+
+The UI posts to `/api/handle`, so it exercises the same dispatcher path as `npm run handle`.
+
 Alexa-style local harness:
 
 ```bash
