@@ -7,7 +7,8 @@
   "scripts": {
     "parse": "tsx src/voice-router.ts",
     "handle": "tsx src/handle-voice-request.ts",
-    "test": "tsx src/voice-router.test.ts && tsx src/handle-voice-request.test.ts",
+    "alexa:event": "tsx src/alexa/skill-event.ts",
+    "test": "tsx src/run-all-tests.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
