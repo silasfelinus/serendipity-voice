@@ -1,0 +1,14 @@
+{
+  "request": {
+    "type": "IntentRequest",
+    "intent": {
+      "name": "SerendipityRequestIntent",
+      "slots": {
+        "utterance": {
+          "name": "utterance",
+          "value": "generate art of a robot fox painting a portal"
+        }
+      }
+    }
+  }
+}
