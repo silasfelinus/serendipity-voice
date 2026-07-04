@@ -16,7 +16,7 @@ This is not the separate Serendipity story/task-weaving project. They may integr
 
 ## Current slice
 
-The first slice is intentionally boring and useful: parse a spoken request into a structured domain before any real adapter runs.
+The first slice is intentionally boring and useful: parse a spoken request into a structured domain, dispatch it to a named adapter, and return a short voice-safe response.
 
 Supported domains:
 
@@ -44,12 +44,32 @@ Alexa devices invoke an Alexa custom skill through Amazon's skill path. This rep
 
 Start local-first. Do not wire real external exposure, publishing, billing, or production writes until the conductor roadmap explicitly approves that step.
 
+## Adapter status
+
+| Adapter | Status | Notes |
+| --- | --- | --- |
+| `chat` | stubbed | Returns a local response; no API call yet. |
+| `character` | stubbed | Resolves the parsed character slug and returns a local role response. |
+| `dream` | stubbed | Starts a local story-thread response; does not write Dreams. |
+| `project` | stubbed | Reads local PROJECT Dream snapshots or drafts project-work text; does not edit roadmap YAML. |
+| `art` | draft-only | Captures prompt and asks for style, size, and gallery; does not generate or publish images. |
+| `music` | disabled scaffold | Recognizes target but does not read, change, or play files. |
+
 ## Commands
 
 ```bash
 npm install
 npm test
+npm run typecheck
 npm run parse -- "Serendipity: generate art of a robot fox painting a portal"
+npm run handle -- "Serendipity: ask AMI why my relay is cranky"
+npm run handle -- "Serendipity: generate art of a robot fox painting a portal"
+```
+
+Alexa-style local harness:
+
+```bash
+npm run alexa:event -- '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"ask AMI why my relay is cranky"}}}}}'
 ```
 
 ## Conductor link
