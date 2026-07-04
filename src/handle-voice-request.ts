@@ -1,8 +1,16 @@
+import { handleArtRequest } from './adapters/art-adapter.js'
 import { handleCharacterRequest } from './adapters/character-adapter.js'
 import { handleChatRequest } from './adapters/chat-adapter.js'
 import { handleDreamRequest, handleProjectDreamRequest } from './adapters/dream-adapter.js'
+import { handleMusicRequest } from './adapters/music-adapter.js'
+import { handleProjectWorkRequest } from './adapters/project-work-adapter.js'
 import { parseSerendipityVoiceRequest } from './voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from './voice-response.js'
+
+function looksLikeProjectWorkDraft(userIntent: string): boolean {
+  const lowered = userIntent.toLowerCase()
+  return ['draft', 'create', 'add', 'make a task', 'todo', 'to do', 'work item'].some((term) => lowered.includes(term))
+}
 
 export function handleVoiceRequest(rawText: string): VoiceResponse {
   const request = parseSerendipityVoiceRequest(rawText)
@@ -33,22 +41,13 @@ export function handleVoiceRequest(rawText: string): VoiceResponse {
     case 'character':
       return handleCharacterRequest(request)
     case 'art':
-      return makeVoiceResponse({
-        request,
-        adapter: 'art',
-        spokenText: 'Art requests are recognized. The art adapter is not wired yet.',
-        transcriptText: `Stub art request: ${request.artPrompt ?? request.userIntent}`,
-      })
+      return handleArtRequest(request)
     case 'dream':
       return handleDreamRequest(request)
     case 'music':
-      return makeVoiceResponse({
-        request,
-        adapter: 'music',
-        spokenText: 'Music requests are recognized. The music adapter is not wired yet.',
-        transcriptText: `Stub music request: ${request.musicTarget ?? request.userIntent}`,
-      })
+      return handleMusicRequest(request)
     case 'project':
+      if (looksLikeProjectWorkDraft(request.userIntent)) return handleProjectWorkRequest(request)
       return handleProjectDreamRequest(request)
     case 'unknown':
       return makeVoiceResponse({
