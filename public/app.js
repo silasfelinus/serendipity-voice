@@ -25,7 +25,11 @@ function pretty(value) {
 function setBusy(isBusy) {
   run.disabled = isBusy
   run.textContent = isBusy ? 'Routing…' : 'Handle request'
-  statusText.textContent = isBusy ? 'Routing locally through /api/handle…' : 'Ready for local routing.'
+  if (isBusy) statusText.textContent = 'Routing locally through /api/handle…'
+}
+
+function setStatus(message) {
+  statusText.textContent = message
 }
 
 function badge(label, tone = 'safe') {
@@ -45,7 +49,23 @@ function renderBadges(result) {
   )
 }
 
-function renderDomainCards(result) {
+function createFieldCard(label, value) {
+  const card = document.createElement('article')
+  card.className = 'domain-card'
+
+  const labelEl = document.createElement('div')
+  labelEl.className = 'label'
+  labelEl.textContent = label
+
+  const valueEl = document.createElement('div')
+  valueEl.className = 'value'
+  valueEl.textContent = pretty(value)
+
+  card.append(labelEl, valueEl)
+  return card
+}
+
+function renderFieldCards(result) {
   const fields = [
     ['Project', result.request?.projectSlug],
     ['Character', result.request?.characterSlug],
@@ -55,26 +75,33 @@ function renderDomainCards(result) {
     ['Intent', result.request?.userIntent],
   ]
 
-  details.replaceChildren(...fields.map(([label, value]) => {
-    const card = document.createElement('article')
-    card.className = 'domain-card'
-    card.innerHTML = `<div class="label"></div><div class="value"></div>`
-    card.querySelector('.label').textContent = label
-    card.querySelector('.value').textContent = pretty(value)
-    return card
-  }))
+  details.replaceChildren(...fields.map(([label, value]) => createFieldCard(label, value)))
 }
 
 function renderHistory() {
+  if (history.length === 0) {
+    const empty = document.createElement('p')
+    empty.className = 'hint'
+    empty.textContent = 'No routed requests yet.'
+    historyList.replaceChildren(empty)
+    return
+  }
+
   historyList.replaceChildren(...history.slice(0, 8).map((item) => {
     const button = document.createElement('button')
     button.className = 'history-card'
-    button.innerHTML = '<strong></strong><span></span>'
-    button.querySelector('strong').textContent = `${item.result.request?.domain ?? 'unknown'} → ${item.result.adapter}`
-    button.querySelector('span').textContent = item.text
+
+    const title = document.createElement('strong')
+    title.textContent = `${item.result.request?.domain ?? 'unknown'} → ${item.result.adapter}`
+
+    const text = document.createElement('span')
+    text.textContent = item.text
+
+    button.append(title, text)
     button.addEventListener('click', () => {
       utterance.value = item.text
       renderResult(item.result, false)
+      setStatus('Restored a previous local result.')
     })
     return button
   }))
@@ -88,7 +115,6 @@ function renderResult(result, saveHistory = true) {
   lastSafety.textContent = result.blockedReason ? 'Blocked' : result.requiresConfirmation ? 'Review' : 'Safe'
   spoken.textContent = result.spokenText || 'No spoken response.'
   renderBadges(result)
-  renderDomainCards(result)
   renderActiveTab()
 
   if (saveHistory) {
@@ -101,6 +127,7 @@ function renderActiveTab() {
   const active = document.querySelector('[data-tab].active')?.dataset.tab ?? 'transcript'
 
   if (!latestResult) {
+    details.className = 'codebox'
     details.textContent = 'No request handled yet.'
     return
   }
@@ -118,7 +145,7 @@ function renderActiveTab() {
   }
 
   details.className = 'domain-grid'
-  renderDomainCards(latestResult)
+  renderFieldCards(latestResult)
 }
 
 async function handle() {
@@ -134,9 +161,9 @@ async function handle() {
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'Request failed')
     renderResult(result)
-    statusText.textContent = 'Handled locally. No external adapter was called.'
+    setStatus('Handled locally. No external adapter was called.')
   } catch (error) {
-    statusText.textContent = error instanceof Error ? error.message : 'Request failed.'
+    setStatus(error instanceof Error ? error.message : 'Request failed.')
   } finally {
     setBusy(false)
   }
@@ -158,15 +185,21 @@ for (const button of samples) {
 }
 
 copyJson.addEventListener('click', async () => {
-  if (!latestResult) return
+  if (!latestResult) {
+    setStatus('Route a request before copying JSON.')
+    return
+  }
   await navigator.clipboard.writeText(JSON.stringify(latestResult, null, 2))
-  statusText.textContent = 'Copied JSON to clipboard.'
+  setStatus('Copied JSON to clipboard.')
 })
 
 copySpoken.addEventListener('click', async () => {
-  if (!latestResult) return
+  if (!latestResult) {
+    setStatus('Route a request before copying spoken text.')
+    return
+  }
   await navigator.clipboard.writeText(latestResult.spokenText ?? '')
-  statusText.textContent = 'Copied spoken response to clipboard.'
+  setStatus('Copied spoken response to clipboard.')
 })
 
 run.addEventListener('click', handle)
