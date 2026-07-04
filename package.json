@@ -7,7 +7,12 @@
   "scripts": {
     "parse": "tsx src/voice-router.ts",
     "handle": "tsx src/handle-voice-request.ts",
+    "config": "tsx src/runtime-config.ts",
     "alexa:event": "tsx src/alexa/skill-event.ts",
+    "alexa:fixture": "tsx src/alexa/run-fixture.ts",
+    "alexa:sample:launch": "tsx src/alexa/run-fixture.ts fixtures/alexa-launch-request.json",
+    "alexa:sample:character": "tsx src/alexa/run-fixture.ts fixtures/alexa-character-request.json",
+    "alexa:sample:art": "tsx src/alexa/run-fixture.ts fixtures/alexa-art-request.json",
     "test": "tsx src/run-all-tests.ts",
     "typecheck": "tsc --noEmit"
   },
