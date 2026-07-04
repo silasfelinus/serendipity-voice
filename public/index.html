@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Serendipity Voice</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #10121f;
+        color: #f8f7ff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background:
+          radial-gradient(circle at top left, rgba(144, 99, 255, 0.28), transparent 34rem),
+          radial-gradient(circle at bottom right, rgba(0, 224, 186, 0.18), transparent 32rem),
+          #10121f;
+      }
+
+      main {
+        width: min(980px, 100%);
+        display: grid;
+        gap: 18px;
+      }
+
+      .shell {
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 28px;
+        background: rgba(18, 21, 38, 0.82);
+        box-shadow: 0 24px 80px rgba(0, 0, 0, 0.34);
+        padding: clamp(20px, 4vw, 36px);
+        backdrop-filter: blur(18px);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(2rem, 6vw, 4rem);
+        letter-spacing: -0.06em;
+      }
+
+      p {
+        margin: 0;
+        color: rgba(248, 247, 255, 0.72);
+        line-height: 1.6;
+      }
+
+      label {
+        display: block;
+        margin: 28px 0 10px;
+        font-weight: 700;
+      }
+
+      textarea {
+        width: 100%;
+        min-height: 110px;
+        resize: vertical;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 20px;
+        padding: 16px;
+        background: rgba(255, 255, 255, 0.08);
+        color: inherit;
+        font: inherit;
+        outline: none;
+      }
+
+      textarea:focus {
+        border-color: rgba(0, 224, 186, 0.7);
+        box-shadow: 0 0 0 4px rgba(0, 224, 186, 0.14);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      button {
+        border: 0;
+        border-radius: 999px;
+        padding: 12px 16px;
+        background: rgba(255, 255, 255, 0.1);
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        font-weight: 700;
+      }
+
+      button.primary {
+        background: linear-gradient(135deg, #8f6cff, #00dfba);
+        color: #080912;
+      }
+
+      button:hover {
+        transform: translateY(-1px);
+      }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 12px;
+      }
+
+      .card {
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 20px;
+        padding: 16px;
+        background: rgba(255, 255, 255, 0.07);
+      }
+
+      .card strong {
+        display: block;
+        margin-bottom: 8px;
+      }
+
+      pre {
+        overflow: auto;
+        white-space: pre-wrap;
+        border-radius: 20px;
+        padding: 16px;
+        background: rgba(0, 0, 0, 0.34);
+        color: #d8fff7;
+      }
+
+      .status {
+        min-height: 1.5rem;
+        margin-top: 10px;
+        color: #9dfbe8;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="shell">
+        <h1>Serendipity Voice</h1>
+        <p>
+          Local scaffold for the Alexa voice runtime. Type the phrase after the Serendipity invocation and see the parsed
+          request, adapter, spoken response, and transcript payload.
+        </p>
+
+        <label for="utterance">Voice request</label>
+        <textarea id="utterance">Serendipity: ask AMI why my relay is cranky</textarea>
+
+        <div class="actions">
+          <button class="primary" id="run">Handle request</button>
+          <button data-example="Serendipity: generate art of a robot fox painting a portal">Art draft</button>
+          <button data-example="Serendipity: what is next for Alexa Integration">Project status</button>
+          <button data-example="Serendipity: play rainy day coding playlist">Music scaffold</button>
+          <button data-example="Serendipity: publish the Alexa Integration update">Blocked action</button>
+        </div>
+        <p class="status" id="status"></p>
+      </section>
+
+      <section class="cards" id="summary" aria-live="polite"></section>
+      <pre id="json">No request handled yet.</pre>
+    </main>
+
+    <script type="module">
+      const utterance = document.querySelector('#utterance')
+      const run = document.querySelector('#run')
+      const status = document.querySelector('#status')
+      const json = document.querySelector('#json')
+      const summary = document.querySelector('#summary')
+
+      function renderCard(label, value) {
+        const card = document.createElement('article')
+        card.className = 'card'
+        const title = document.createElement('strong')
+        title.textContent = label
+        const body = document.createElement('p')
+        body.textContent = value || '—'
+        card.append(title, body)
+        return card
+      }
+
+      function renderResult(result) {
+        summary.replaceChildren(
+          renderCard('Domain', result.request?.domain),
+          renderCard('Adapter', result.adapter),
+          renderCard('Needs confirmation', String(Boolean(result.requiresConfirmation))),
+          renderCard('Spoken text', result.spokenText),
+        )
+        json.textContent = JSON.stringify(result, null, 2)
+      }
+
+      async function handle() {
+        status.textContent = 'Routing request...'
+        run.disabled = true
+
+        try {
+          const response = await fetch('/api/handle', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: utterance.value }),
+          })
+
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error || 'Request failed')
+          renderResult(result)
+          status.textContent = 'Handled locally.'
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : 'Request failed.'
+        } finally {
+          run.disabled = false
+        }
+      }
+
+      run.addEventListener('click', handle)
+      utterance.addEventListener('keydown', (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') handle()
+      })
+
+      for (const button of document.querySelectorAll('[data-example]')) {
+        button.addEventListener('click', () => {
+          utterance.value = button.dataset.example
+          handle()
+        })
+      }
+    </script>
+  </body>
+</html>
