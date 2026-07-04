@@ -1,5 +1,6 @@
 import { handleCharacterRequest } from './adapters/character-adapter.js'
 import { handleChatRequest } from './adapters/chat-adapter.js'
+import { handleDreamRequest, handleProjectDreamRequest } from './adapters/dream-adapter.js'
 import { parseSerendipityVoiceRequest } from './voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from './voice-response.js'
 
@@ -39,12 +40,7 @@ export function handleVoiceRequest(rawText: string): VoiceResponse {
         transcriptText: `Stub art request: ${request.artPrompt ?? request.userIntent}`,
       })
     case 'dream':
-      return makeVoiceResponse({
-        request,
-        adapter: 'dream',
-        spokenText: 'Dream requests are recognized. The dream adapter is not wired yet.',
-        transcriptText: `Stub dream request: ${request.userIntent}`,
-      })
+      return handleDreamRequest(request)
     case 'music':
       return makeVoiceResponse({
         request,
@@ -53,12 +49,7 @@ export function handleVoiceRequest(rawText: string): VoiceResponse {
         transcriptText: `Stub music request: ${request.musicTarget ?? request.userIntent}`,
       })
     case 'project':
-      return makeVoiceResponse({
-        request,
-        adapter: 'project',
-        spokenText: 'Project requests are recognized. The project adapter is not wired yet.',
-        transcriptText: `Stub project request: ${request.projectSlug ?? 'unknown project'} — ${request.userIntent}`,
-      })
+      return handleProjectDreamRequest(request)
     case 'unknown':
       return makeVoiceResponse({
         request,
