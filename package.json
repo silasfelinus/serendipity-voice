@@ -6,7 +6,8 @@
   "description": "Voice runtime for the Serendipity Alexa Integration surface.",
   "scripts": {
     "parse": "tsx src/voice-router.ts",
-    "test": "tsx src/voice-router.test.ts",
+    "handle": "tsx src/handle-voice-request.ts",
+    "test": "tsx src/voice-router.test.ts && tsx src/handle-voice-request.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
