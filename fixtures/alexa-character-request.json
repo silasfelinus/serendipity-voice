@@ -1,0 +1,14 @@
+{
+  "request": {
+    "type": "IntentRequest",
+    "intent": {
+      "name": "SerendipityRequestIntent",
+      "slots": {
+        "request": {
+          "name": "request",
+          "value": "ask AMI why my relay is cranky"
+        }
+      }
+    }
+  }
+}
