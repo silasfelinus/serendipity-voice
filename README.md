@@ -61,6 +61,7 @@ Start local-first. Do not wire real external exposure, publishing, billing, or p
 npm install
 npm test
 npm run typecheck
+npm run config
 npm run parse -- "Serendipity: generate art of a robot fox painting a portal"
 npm run handle -- "Serendipity: ask AMI why my relay is cranky"
 npm run handle -- "Serendipity: generate art of a robot fox painting a portal"
@@ -69,8 +70,21 @@ npm run handle -- "Serendipity: generate art of a robot fox painting a portal"
 Alexa-style local harness:
 
 ```bash
+npm run alexa:sample:launch
+npm run alexa:sample:character
+npm run alexa:sample:art
+npm run alexa:fixture -- fixtures/alexa-character-request.json
+```
+
+Direct inline Alexa event:
+
+```bash
 npm run alexa:event -- '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"ask AMI why my relay is cranky"}}}}}'
 ```
+
+## Pre-test work list
+
+See `docs/pretest-jobs.md` for the safe work list and local verification checklist.
 
 ## Conductor link
 
