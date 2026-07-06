@@ -1,0 +1,11 @@
+{
+  "request": {
+    "type": "IntentRequest",
+    "intent": {
+      "name": "SerendipityRequestIntent",
+      "slots": {
+        "request": { "name": "request", "value": "set theme to synthwave" }
+      }
+    }
+  }
+}

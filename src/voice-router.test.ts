@@ -121,4 +121,36 @@ check('Serendipity: start a cozy mystery story in the redwood library', {
   requiresConfirmation: false,
 })
 
-console.log('voice-router: 16 checks passed')
+// Theme control.
+check('Serendipity: set theme to synthwave', {
+  domain: 'control',
+  controlTarget: 'theme',
+  controlAction: 'set',
+  controlTheme: 'synthwave',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: use the retro theme', {
+  domain: 'control',
+  controlTarget: 'theme',
+  controlTheme: 'retro',
+  requiresConfirmation: false,
+})
+
+// Theme with no name asks which theme.
+check('Serendipity: change the theme', {
+  domain: 'control',
+  controlTarget: 'theme',
+  requiresConfirmation: true,
+})
+
+// Surprise-me picks a random animation on the front end.
+check('Serendipity: surprise me', {
+  domain: 'control',
+  controlTarget: 'animation',
+  controlAction: 'on',
+  controlEffect: 'surprise',
+  requiresConfirmation: false,
+})
+
+console.log('voice-router: 20 checks passed')

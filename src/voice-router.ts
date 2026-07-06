@@ -8,7 +8,9 @@ export type VoiceDomain =
   | 'control'
   | 'unknown'
 
-export type ControlAction = 'on' | 'off' | 'toggle' | 'clear'
+export type ControlAction = 'on' | 'off' | 'toggle' | 'clear' | 'set'
+
+export type ControlTarget = 'animation' | 'theme'
 
 export type SerendipityVoiceRequest = {
   rawText: string
@@ -23,11 +25,12 @@ export type SerendipityVoiceRequest = {
   characterSlug?: string
   musicTarget?: string
   artPrompt?: string
-  controlTarget?: 'animation'
+  controlTarget?: ControlTarget
   controlAction?: ControlAction
   controlEffect?: string
   controlEffectId?: string
   controlSurface?: string
+  controlTheme?: string
 }
 
 const blockedActions = [
@@ -148,21 +151,53 @@ function isKnownAnimation(rawName: string): boolean {
 }
 
 export type ParsedControl = {
+  target: ControlTarget
   action: ControlAction
   effect?: string
   effectId?: string
+  theme?: string
 }
 
-// Recognize animation control phrasing. Returns undefined when the text is not
-// clearly about the front-end animation surface, so other domains keep priority.
+const themePatterns = [
+  /\b(?:set|change|switch|make it|use) (?:the )?theme (?:to |as )?(?<theme>[a-z0-9][a-z0-9 _-]*)$/i,
+  /\b(?:set|change|switch) (?:the theme )?to (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
+  /\buse (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
+  /\btheme (?<theme>[a-z0-9][a-z0-9 _-]*)$/i,
+]
+
+function parseTheme(lowered: string): ParsedControl | undefined {
+  if (!lowered.includes('theme')) return undefined
+  for (const pattern of themePatterns) {
+    const match = pattern.exec(lowered)
+    const rawTheme = match?.groups?.theme?.trim()
+    const theme = slugify(rawTheme)
+    if (theme) return { target: 'theme', action: 'set', theme }
+  }
+  // Mentioned "theme" but we could not extract a name — still claim the domain
+  // so the router can ask which theme, instead of falling through to chat.
+  return { target: 'theme', action: 'set' }
+}
+
+// Recognize front-end control phrasing (animations and themes). Returns
+// undefined when the text is not clearly about the front-end surface, so other
+// domains keep priority.
 export function parseControl(text: string): ParsedControl | undefined {
   const lowered = text.toLowerCase().trim()
+
+  const themeControl = parseTheme(lowered)
+  if (themeControl) return themeControl
+
   const mentionsAnimation = animationKeywords.some((word) => lowered.includes(word))
+
+  // "surprise me" / "random animation" — let the front end pick an effect.
+  if (/\b(surprise me|random (?:animation|effect|screen fx)|surprise animation)\b/.test(lowered)) {
+    return { target: 'animation', action: 'on', effect: 'surprise' }
+  }
 
   // "clear/stop all animations", "turn off all effects"
   if (/\b(clear|reset|stop|turn off|hide)\b.*\b(all )?(animation|animations|effect|effects|screen fx)\b/.test(lowered)) {
     if (/\ball\b/.test(lowered) || /\banimations\b|\beffects\b/.test(lowered)) {
-      return { action: 'clear' }
+      return { target: 'animation', action: 'clear' }
     }
   }
 
@@ -187,7 +222,7 @@ export function parseControl(text: string): ParsedControl | undefined {
     if (!isKnownAnimation(rawName) && !mentionsAnimation) continue
 
     const resolved = resolveControl(rawName)
-    const control: ParsedControl = { action }
+    const control: ParsedControl = { target: 'animation', action }
     if (resolved.effect) control.effect = resolved.effect
     if (resolved.effectId) control.effectId = resolved.effectId
     return control
@@ -360,13 +395,22 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
 
   if (request.domain === 'control') {
     const control = parseControl(normalizedText)
-    request.controlTarget = 'animation'
-    request.controlSurface = 'page'
-    if (control?.action) request.controlAction = control.action
-    if (control?.effect) request.controlEffect = control.effect
-    if (control?.effectId) request.controlEffectId = control.effectId
-    if (control?.action !== 'clear' && !request.controlEffect) {
-      return withConfirmation(request, 'Which animation should I change? For example, say butterflies on.')
+    request.controlTarget = control?.target ?? 'animation'
+
+    if (request.controlTarget === 'theme') {
+      request.controlAction = 'set'
+      if (control?.theme) request.controlTheme = control.theme
+      if (!request.controlTheme) {
+        return withConfirmation(request, 'Which theme should I switch to? For example, say set theme to synthwave.')
+      }
+    } else {
+      request.controlSurface = 'page'
+      if (control?.action) request.controlAction = control.action
+      if (control?.effect) request.controlEffect = control.effect
+      if (control?.effectId) request.controlEffectId = control.effectId
+      if (control?.action !== 'clear' && !request.controlEffect) {
+        return withConfirmation(request, 'Which animation should I change? For example, say butterflies on.')
+      }
     }
   }
 
