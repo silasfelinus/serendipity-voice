@@ -34,7 +34,7 @@ export type AlexaSkillResponse = {
   }
 }
 
-function extractRequestText(event: AlexaSkillEvent): string | undefined {
+export function extractRequestText(event: AlexaSkillEvent): string | undefined {
   const request = event.request
 
   if (request?.type === 'LaunchRequest') return ''
@@ -50,6 +50,13 @@ function extractRequestText(event: AlexaSkillEvent): string | undefined {
   ]
 
   return possibleSlots.find((value): value is string => Boolean(value?.trim()))
+}
+
+// Convert an Alexa event into the raw "Serendipity: <request>" contract string
+// the router understands. An empty/launch request becomes the bare summon word.
+export function alexaEventToVoiceText(event: AlexaSkillEvent): string {
+  const requestText = extractRequestText(event)
+  return requestText ? `Serendipity: ${requestText}` : 'Serendipity'
 }
 
 export function toAlexaResponse(result: VoiceResponse): AlexaSkillResponse {
@@ -71,13 +78,7 @@ export function toAlexaResponse(result: VoiceResponse): AlexaSkillResponse {
 }
 
 export function handleAlexaSkillEvent(event: AlexaSkillEvent): AlexaSkillResponse {
-  const requestText = extractRequestText(event)
-
-  if (!requestText) {
-    return toAlexaResponse(handleVoiceRequest('Serendipity'))
-  }
-
-  return toAlexaResponse(handleVoiceRequest(`Serendipity: ${requestText}`))
+  return toAlexaResponse(handleVoiceRequest(alexaEventToVoiceText(event)))
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -4,18 +4,18 @@ import { makeVoiceResponse, type VoiceResponse } from '../voice-response.js'
 export type ArtDraft = {
   prompt: string
   mode: 'draft'
-  style?: string
-  size?: string
-  gallery?: string
+  style?: string | undefined
+  size?: string | undefined
+  gallery?: string | undefined
   needsStyle: boolean
   needsSize: boolean
   needsGallery: boolean
   queue: {
     prompt: string
     mode: 'draft'
-    style?: string
-    size?: string
-    gallery?: string
+    style?: string | undefined
+    size?: string | undefined
+    gallery?: string | undefined
     source: 'serendipity-voice'
   }
 }

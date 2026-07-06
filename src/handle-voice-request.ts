@@ -1,6 +1,7 @@
 import { handleArtRequest } from './adapters/art-adapter.js'
 import { handleCharacterRequest } from './adapters/character-adapter.js'
 import { handleChatRequest } from './adapters/chat-adapter.js'
+import { handleControlRequest } from './adapters/control-adapter.js'
 import { handleDreamRequest, handleProjectDreamRequest } from './adapters/dream-adapter.js'
 import { handleMusicRequest } from './adapters/music-adapter.js'
 import { handleProjectWorkRequest } from './adapters/project-work-adapter.js'
@@ -46,6 +47,8 @@ export function handleVoiceRequest(rawText: string): VoiceResponse {
       return handleDreamRequest(request)
     case 'music':
       return handleMusicRequest(request)
+    case 'control':
+      return handleControlRequest(request)
     case 'project':
       if (looksLikeProjectWorkDraft(request.userIntent)) return handleProjectWorkRequest(request)
       return handleProjectDreamRequest(request)

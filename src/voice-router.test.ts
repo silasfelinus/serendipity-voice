@@ -68,4 +68,57 @@ check('Serendipity: waffles', {
   requiresConfirmation: true,
 })
 
-console.log('voice-router: 9 checks passed')
+// Animation control (the Echo-to-Kind-Robots front-end path).
+check('Serendipity: turn butterflies on', {
+  domain: 'control',
+  controlTarget: 'animation',
+  controlAction: 'on',
+  controlEffect: 'butterflies',
+  controlEffectId: 'butterfly-animation',
+  controlSurface: 'page',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: butterflies on', {
+  domain: 'control',
+  controlAction: 'on',
+  controlEffect: 'butterflies',
+  controlEffectId: 'butterfly-animation',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: turn off the butterflies', {
+  domain: 'control',
+  controlAction: 'off',
+  controlEffect: 'butterflies',
+  controlEffectId: 'butterfly-animation',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: change the animation to fireflies', {
+  domain: 'control',
+  controlAction: 'on',
+  controlEffect: 'fireflies',
+  controlEffectId: 'firefly-effect',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: turn off all animations', {
+  domain: 'control',
+  controlAction: 'clear',
+  requiresConfirmation: false,
+})
+
+// Control asks for clarification when no effect and not a clear-all command.
+check('Serendipity: turn on the animation', {
+  domain: 'control',
+  requiresConfirmation: true,
+})
+
+// Story requests must NOT be captured by control, even though they use "start".
+check('Serendipity: start a cozy mystery story in the redwood library', {
+  domain: 'dream',
+  requiresConfirmation: false,
+})
+
+console.log('voice-router: 16 checks passed')

@@ -1,4 +1,14 @@
-export type VoiceDomain = 'chat' | 'character' | 'dream' | 'art' | 'music' | 'project' | 'unknown'
+export type VoiceDomain =
+  | 'chat'
+  | 'character'
+  | 'dream'
+  | 'art'
+  | 'music'
+  | 'project'
+  | 'control'
+  | 'unknown'
+
+export type ControlAction = 'on' | 'off' | 'toggle' | 'clear'
 
 export type SerendipityVoiceRequest = {
   rawText: string
@@ -13,6 +23,11 @@ export type SerendipityVoiceRequest = {
   characterSlug?: string
   musicTarget?: string
   artPrompt?: string
+  controlTarget?: 'animation'
+  controlAction?: ControlAction
+  controlEffect?: string
+  controlEffectId?: string
+  controlSurface?: string
 }
 
 const blockedActions = [
@@ -65,6 +80,122 @@ const artPatterns = [
   /\bart prompt (?<prompt>.+)$/i,
 ]
 
+// Front-end animation control. The spoken word is mapped to a best-effort Kind
+// Robots effect id here; the Serendipity view page resolves the authoritative id
+// against its own animation catalog, so an unknown word still travels safely.
+const animationEffectIds: Record<string, string> = {
+  butterfly: 'butterfly-animation',
+  butterflies: 'butterfly-animation',
+  'butterfly scouts': 'butterfly-animation',
+  firefly: 'firefly-effect',
+  fireflies: 'firefly-effect',
+  aurora: 'aurora-effect',
+  stars: 'starfield-effect',
+  starfield: 'starfield-effect',
+  warp: 'starfield-effect',
+  'warp drive': 'starfield-effect',
+  constellation: 'constellation-effect',
+  'wishing stars': 'wishing-stars',
+  orbit: 'orbit-effect',
+  rain: 'rain-effect',
+  snow: 'snow-effect',
+  bubbles: 'fizzy-bubbles',
+  'fizzy bubbles': 'fizzy-bubbles',
+  hearts: 'floating-hearts',
+  'floating hearts': 'floating-hearts',
+  ripple: 'ripple-effect',
+  fireworks: 'fireworks-effect',
+  lightning: 'lightning-effect',
+  fire: 'fire-effect',
+  glitch: 'glitch-effect',
+  kaleidoscope: 'kaleidoscope-effect',
+  plasma: 'plasma-effect',
+  nyan: 'nyan-trail',
+  matrix: 'matrix-rain',
+  'matrix rain': 'matrix-rain',
+  'pixel rain': 'pixel-rain',
+  toasters: 'toaster-effect',
+  'flying toasters': 'toaster-effect',
+  creatures: 'wandering-creatures',
+  aquarium: 'ascii-aquarium',
+}
+
+const animationKeywords = ['animation', 'animations', 'effect', 'effects', 'screen fx']
+
+function cleanEffectName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\b(the|a|an|my|some)\b/g, ' ')
+    .replace(/\b(animation|animations|effect|effects|screen fx)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function resolveControl(rawName: string): { effect?: string; effectId?: string } {
+  const name = cleanEffectName(rawName)
+  if (!name) return {}
+  const effect = slugify(name)
+  const effectId = animationEffectIds[name]
+  const control: { effect?: string; effectId?: string } = {}
+  if (effect) control.effect = effect
+  if (effectId) control.effectId = effectId
+  return control
+}
+
+function isKnownAnimation(rawName: string): boolean {
+  const name = cleanEffectName(rawName)
+  return Boolean(animationEffectIds[name])
+}
+
+export type ParsedControl = {
+  action: ControlAction
+  effect?: string
+  effectId?: string
+}
+
+// Recognize animation control phrasing. Returns undefined when the text is not
+// clearly about the front-end animation surface, so other domains keep priority.
+export function parseControl(text: string): ParsedControl | undefined {
+  const lowered = text.toLowerCase().trim()
+  const mentionsAnimation = animationKeywords.some((word) => lowered.includes(word))
+
+  // "clear/stop all animations", "turn off all effects"
+  if (/\b(clear|reset|stop|turn off|hide)\b.*\b(all )?(animation|animations|effect|effects|screen fx)\b/.test(lowered)) {
+    if (/\ball\b/.test(lowered) || /\banimations\b|\beffects\b/.test(lowered)) {
+      return { action: 'clear' }
+    }
+  }
+
+  const patterns: Array<{ action: ControlAction; regex: RegExp }> = [
+    { action: 'on', regex: /\b(?:turn on|show|enable|activate|switch on) (?<name>.+)$/i },
+    { action: 'off', regex: /\b(?:turn off|hide|disable|deactivate|switch off|stop) (?<name>.+)$/i },
+    { action: 'on', regex: /\bturn (?<name>.+?) on$/i },
+    { action: 'off', regex: /\bturn (?<name>.+?) off$/i },
+    { action: 'on', regex: /\b(?:set|change|switch) (?:the )?animation to (?<name>.+)$/i },
+    { action: 'toggle', regex: /\btoggle (?<name>.+)$/i },
+    { action: 'on', regex: /^(?<name>.+?) on$/i },
+    { action: 'off', regex: /^(?<name>.+?) off$/i },
+  ]
+
+  for (const { action, regex } of patterns) {
+    const match = regex.exec(lowered)
+    const rawName = match?.groups?.name
+    if (!rawName) continue
+
+    // Only claim the control domain when we are confident it is animation talk:
+    // either a known effect name, or an explicit animation keyword in the text.
+    if (!isKnownAnimation(rawName) && !mentionsAnimation) continue
+
+    const resolved = resolveControl(rawName)
+    const control: ParsedControl = { action }
+    if (resolved.effect) control.effect = resolved.effect
+    if (resolved.effectId) control.effectId = resolved.effectId
+    return control
+  }
+
+  return undefined
+}
+
 export function slugify(value?: string): string | undefined {
   if (!value) return undefined
   const slug = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -107,6 +238,10 @@ function getBlockedReason(text: string): string | undefined {
 function getDomainMatches(text: string): Set<VoiceDomain> {
   const lowered = text.toLowerCase()
   const matches = new Set<VoiceDomain>()
+
+  // Animation control takes priority: it is an explicit, unambiguous command
+  // ("turn butterflies on") and should not be diluted by loose keyword matches.
+  if (parseControl(text)) return new Set<VoiceDomain>(['control'])
 
   if (artPatterns.some((pattern) => pattern.test(text)) || ['generate art', 'make art', 'create art', 'image prompt'].some((term) => lowered.includes(term))) {
     matches.add('art')
@@ -221,6 +356,18 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
     const artPrompt = match?.groups?.prompt?.trim()
     if (artPrompt) request.artPrompt = artPrompt
     if (!request.artPrompt) return withConfirmation(request, 'What should the art show?')
+  }
+
+  if (request.domain === 'control') {
+    const control = parseControl(normalizedText)
+    request.controlTarget = 'animation'
+    request.controlSurface = 'page'
+    if (control?.action) request.controlAction = control.action
+    if (control?.effect) request.controlEffect = control.effect
+    if (control?.effectId) request.controlEffectId = control.effectId
+    if (control?.action !== 'clear' && !request.controlEffect) {
+      return withConfirmation(request, 'Which animation should I change? For example, say butterflies on.')
+    }
   }
 
   if (request.domain === 'unknown') {

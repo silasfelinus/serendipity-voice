@@ -37,4 +37,19 @@ assert.equal(art.response.shouldEndSession, false)
 assert.match(art.response.outputSpeech.text, /captured the art prompt as a draft/)
 assert.match(art.response.card?.content ?? '', /No image was generated or published/)
 
-console.log('skill-event: 3 checks passed')
+const control = handleAlexaSkillEvent({
+  request: {
+    type: 'IntentRequest',
+    intent: {
+      name: 'SerendipityRequestIntent',
+      slots: {
+        request: { name: 'request', value: 'turn butterflies on' },
+      },
+    },
+  },
+})
+assert.equal(control.response.shouldEndSession, true)
+assert.match(control.response.outputSpeech.text, /Turning butterflies on/)
+assert.match(control.response.card?.content ?? '', /Animation control/)
+
+console.log('skill-event: 4 checks passed')
