@@ -15,6 +15,7 @@
     "alexa:sample:character": "tsx src/alexa/run-fixture.ts fixtures/alexa-character-request.json",
     "alexa:sample:art": "tsx src/alexa/run-fixture.ts fixtures/alexa-art-request.json",
     "alexa:sample:control": "tsx src/alexa/run-fixture.ts fixtures/alexa-control-request.json",
+    "alexa:sample:theme": "tsx src/alexa/run-fixture.ts fixtures/alexa-theme-request.json",
     "test": "tsx src/run-all-tests.ts",
     "typecheck": "tsc --noEmit"
   },
