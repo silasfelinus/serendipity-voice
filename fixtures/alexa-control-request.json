@@ -1,0 +1,14 @@
+{
+  "request": {
+    "type": "IntentRequest",
+    "intent": {
+      "name": "SerendipityRequestIntent",
+      "slots": {
+        "request": {
+          "name": "request",
+          "value": "turn butterflies on"
+        }
+      }
+    }
+  }
+}

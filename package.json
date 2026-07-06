@@ -14,6 +14,7 @@
     "alexa:sample:launch": "tsx src/alexa/run-fixture.ts fixtures/alexa-launch-request.json",
     "alexa:sample:character": "tsx src/alexa/run-fixture.ts fixtures/alexa-character-request.json",
     "alexa:sample:art": "tsx src/alexa/run-fixture.ts fixtures/alexa-art-request.json",
+    "alexa:sample:control": "tsx src/alexa/run-fixture.ts fixtures/alexa-control-request.json",
     "test": "tsx src/run-all-tests.ts",
     "typecheck": "tsc --noEmit"
   },
