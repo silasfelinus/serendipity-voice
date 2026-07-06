@@ -2,11 +2,15 @@ import assert from 'node:assert/strict'
 
 import { runVoiceRequest, runAlexaEvent } from './voice-bridge.js'
 import { busSnapshot, commandsSince, messagesSince, resetBus } from './relay-bus.js'
+import { loadRuntimeConfig } from './runtime-config.js'
+import type { FetchLike } from './art-submit.js'
+
+const baseConfig = loadRuntimeConfig({})
 
 resetBus()
 
 // A control request publishes both a message and a command onto the bus.
-const result = runVoiceRequest('Serendipity: turn butterflies on')
+const result = await runVoiceRequest('Serendipity: turn butterflies on', new Date(), baseConfig)
 assert.equal(result.adapter, 'control')
 assert.ok(result.command)
 
@@ -19,27 +23,68 @@ assert.equal(afterControl.messages[0]?.role, 'voice')
 assert.match(afterControl.messages[0]?.text ?? '', /Turning butterflies on/)
 
 // A non-command request still logs a message but enqueues no command.
-runVoiceRequest('Serendipity: ask AMI why my relay is cranky')
+await runVoiceRequest('Serendipity: ask AMI why my relay is cranky', new Date(), baseConfig)
 assert.equal(busSnapshot().commands.length, 1)
 assert.equal(busSnapshot().messages.length, 2)
 
 // The Alexa path publishes identically and returns an Alexa-shaped reply.
 resetBus()
-const alexa = runAlexaEvent({
-  request: {
-    type: 'IntentRequest',
-    intent: {
-      name: 'SerendipityRequestIntent',
-      slots: { request: { name: 'request', value: 'turn butterflies on' } },
+const alexa = await runAlexaEvent(
+  {
+    request: {
+      type: 'IntentRequest',
+      intent: {
+        name: 'SerendipityRequestIntent',
+        slots: { request: { name: 'request', value: 'turn butterflies on' } },
+      },
     },
   },
-})
+  new Date(),
+  baseConfig,
+)
 assert.equal(alexa.alexa.version, '1.0')
 assert.match(alexa.alexa.response.outputSpeech.text, /Turning butterflies on/)
 assert.equal(commandsSince(0).commands.length, 1)
 assert.equal(commandsSince(0).commands[0]?.effectId, 'butterfly-animation')
 assert.equal(messagesSince(0).messages.length, 1)
 
+// With art disabled, an art request stays a draft (no real submission).
+resetBus()
+const draft = await runVoiceRequest(
+  'Serendipity: generate art of a fox',
+  new Date(),
+  baseConfig,
+)
+assert.equal(draft.adapter, 'art')
+assert.match(draft.spokenText, /draft/i)
+assert.equal(draft.requiresConfirmation, true)
+
+// With art enabled + a token, the bridge submits and speaks the real outcome.
+resetBus()
+const enabledConfig = loadRuntimeConfig({
+  SERENDIPITY_ENABLE_ART: 'true',
+  SERENDIPITY_KR_SERVICE_TOKEN: 'test-token',
+  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
+  SERENDIPITY_ART_SUBMIT_MODE: 'queue',
+})
+const calls: string[] = []
+const stubFetch: FetchLike = async (url, init) => {
+  calls.push(url)
+  assert.equal(init.headers['x-admin-token'], 'test-token')
+  return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 77 } }) }
+}
+const generated = await runVoiceRequest(
+  'Serendipity: generate art of a fox',
+  new Date(),
+  enabledConfig,
+  stubFetch,
+)
+assert.equal(generated.requiresConfirmation, false)
+assert.match(generated.spokenText, /queued a fox/i)
+assert.equal(calls.length, 1)
+assert.match(calls[0] ?? '', /\/api\/art\/queue$/)
+assert.match(generated.transcriptText, /Queued art job #77/)
+
 resetBus()
 
-console.log('voice-bridge: 12 checks passed')
+console.log('voice-bridge: 18 checks passed')

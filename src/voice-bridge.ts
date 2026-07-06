@@ -2,6 +2,10 @@
 // its results to the relay bus. Every entry point (local web cockpit, Alexa
 // endpoint) funnels through here so the Serendipity view always sees the same
 // message feed and command stream, no matter how the request arrived.
+//
+// It is also where a real art request is actually submitted to Kind Robots —
+// but only when art generation is explicitly enabled and a service token is
+// configured. Otherwise art stays a draft surfaced on the view.
 
 import { handleVoiceRequest } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
@@ -11,13 +15,45 @@ import {
   type AlexaSkillEvent,
   type AlexaSkillResponse,
 } from './alexa/skill-event.js'
+import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
+import { submitArtGeneration, type FetchLike } from './art-submit.js'
 import type { VoiceResponse } from './voice-response.js'
 
 // Handle one request and mirror it onto the relay bus: the spoken response
 // becomes a "voice" message, and any structured command is enqueued for the
-// front end. Returns the plain VoiceResponse for the caller to render.
-export function runVoiceRequest(rawText: string, now: Date = new Date()): VoiceResponse {
-  const result = handleVoiceRequest(rawText)
+// front end. When the command is an art draft and generation is enabled, submit
+// it to Kind Robots and speak the real outcome. Returns the VoiceResponse.
+export async function runVoiceRequest(
+  rawText: string,
+  now: Date = new Date(),
+  config: RuntimeConfig = loadRuntimeConfig(),
+  fetchImpl?: FetchLike,
+): Promise<VoiceResponse> {
+  let result = handleVoiceRequest(rawText)
+
+  if (result.command?.target === 'art' && config.enableArt && config.krServiceToken) {
+    const outcome = await submitArtGeneration(config, result.command, fetchImpl)
+    const prompt = result.command.prompt ?? 'your image'
+
+    if (outcome.ok) {
+      const spokenText =
+        outcome.mode === 'queue'
+          ? `On it. I queued ${prompt}. It will appear in your gallery shortly.`
+          : `Done. I generated ${prompt}. Check your gallery.`
+      result = {
+        ...result,
+        spokenText,
+        transcriptText: `${result.transcriptText}\n\n${outcome.message}`,
+        requiresConfirmation: false,
+      }
+    } else {
+      result = {
+        ...result,
+        transcriptText: `${result.transcriptText}\n\nArt submit error: ${outcome.message}`,
+      }
+      publishMessage('system', `Art submit error: ${outcome.message}`, now)
+    }
+  }
 
   publishMessage('voice', result.spokenText, now)
   if (result.command) publishCommand(result.command, now)
@@ -28,10 +64,12 @@ export function runVoiceRequest(rawText: string, now: Date = new Date()): VoiceR
 // Same as runVoiceRequest but for an Alexa skill event: extracts the utterance,
 // runs it, publishes to the bus, and returns the Alexa-shaped response the
 // skill endpoint must reply with.
-export function runAlexaEvent(
+export async function runAlexaEvent(
   event: AlexaSkillEvent,
   now: Date = new Date(),
-): { result: VoiceResponse; alexa: AlexaSkillResponse } {
-  const result = runVoiceRequest(alexaEventToVoiceText(event), now)
+  config: RuntimeConfig = loadRuntimeConfig(),
+  fetchImpl?: FetchLike,
+): Promise<{ result: VoiceResponse; alexa: AlexaSkillResponse }> {
+  const result = await runVoiceRequest(alexaEventToVoiceText(event), now, config, fetchImpl)
   return { result, alexa: toAlexaResponse(result) }
 }

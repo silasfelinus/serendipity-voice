@@ -27,4 +27,19 @@ assert.equal(configured.musicLibraryRoot, '/music')
 const unknownMode = loadRuntimeConfig({ SERENDIPITY_RUNTIME_MODE: 'moonbase' })
 assert.equal(unknownMode.mode, 'local')
 
-console.log('runtime-config: 3 checks passed')
+// Art submission config.
+assert.equal(defaults.artSubmitMode, 'queue')
+assert.equal(defaults.krServiceToken, undefined)
+assert.equal(defaults.artServerName, undefined)
+
+const artConfig = loadRuntimeConfig({
+  SERENDIPITY_ART_SUBMIT_MODE: 'generate',
+  SERENDIPITY_KR_SERVICE_TOKEN: 'secret-token',
+  SERENDIPITY_ART_SERVER_NAME: 'studio-a1111',
+})
+assert.equal(artConfig.artSubmitMode, 'generate')
+assert.equal(artConfig.krServiceToken, 'secret-token')
+assert.equal(artConfig.artServerName, 'studio-a1111')
+assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'queue')
+
+console.log('runtime-config: 7 checks passed')

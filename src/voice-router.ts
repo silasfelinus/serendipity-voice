@@ -79,7 +79,11 @@ const musicPatterns = [
 ]
 
 const artPatterns = [
-  /\b(?:generate|make|create|draw|render) (?:an? )?(?:image|art|picture|illustration) (?:of |for |showing )?(?<prompt>.+)$/i,
+  // "generate me an image of a fox", "make a picture of a dragon", "generate art of X"
+  /\b(?:generate|make|create|render)(?:\s+me)?(?:\s+an?)?\s+(?:image|images|art|artwork|picture|pic|illustration|painting|drawing|photo|portrait)(?:\s+(?:of|for|showing|with))?\s+(?<prompt>.+)$/i,
+  // "draw a fox", "paint me a sunset", "sketch a robot" — verb is unambiguous.
+  // No article group here so the prompt keeps its own "a"/"an" ("draw a fox").
+  /\b(?:draw|paint|sketch)(?:\s+me)?\s+(?<prompt>.+)$/i,
   /\bart prompt (?<prompt>.+)$/i,
 ]
 

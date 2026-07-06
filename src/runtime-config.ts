@@ -1,5 +1,12 @@
 export type RuntimeMode = 'local' | 'lambda' | 'relay'
 
+// How the runtime submits a real art request to Kind Robots:
+// - 'queue'    → POST /api/art/queue (fast enqueue; a home relay generates).
+//                Alexa-safe: returns before the slow generation runs.
+// - 'generate' → POST /api/art/generate (synchronous A1111). Can exceed Alexa's
+//                ~8s timeout; use only when KR + the SD server are fast/local.
+export type ArtSubmitMode = 'queue' | 'generate'
+
 export type RuntimeConfig = {
   mode: RuntimeMode
   enableArt: boolean
@@ -7,6 +14,11 @@ export type RuntimeConfig = {
   kindRobotsBaseUrl: string
   conductorRepo: string
   musicLibraryRoot?: string
+  artSubmitMode: ArtSubmitMode
+  /** Kind Robots service/beta-admin token, sent as x-admin-token. */
+  krServiceToken?: string
+  /** Optional A1111 Server name to target (else KR picks the default). */
+  artServerName?: string
 }
 
 type RuntimeEnv = Record<string, string | undefined>
@@ -21,6 +33,10 @@ function parseMode(value: string | undefined): RuntimeMode {
   return 'local'
 }
 
+function parseArtSubmitMode(value: string | undefined): ArtSubmitMode {
+  return value?.trim().toLowerCase() === 'generate' ? 'generate' : 'queue'
+}
+
 function optionalString(value: string | undefined): string | undefined {
   const trimmed = value?.trim()
   return trimmed ? trimmed : undefined
@@ -33,10 +49,17 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
     enableMusic: parseBoolean(env.SERENDIPITY_ENABLE_MUSIC, false),
     kindRobotsBaseUrl: env.SERENDIPITY_KIND_ROBOTS_BASE_URL?.trim() || 'http://localhost:3000',
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
+    artSubmitMode: parseArtSubmitMode(env.SERENDIPITY_ART_SUBMIT_MODE),
   }
 
   const musicLibraryRoot = optionalString(env.SERENDIPITY_MUSIC_LIBRARY_ROOT)
   if (musicLibraryRoot) config.musicLibraryRoot = musicLibraryRoot
+
+  const krServiceToken = optionalString(env.SERENDIPITY_KR_SERVICE_TOKEN)
+  if (krServiceToken) config.krServiceToken = krServiceToken
+
+  const artServerName = optionalString(env.SERENDIPITY_ART_SERVER_NAME)
+  if (artServerName) config.artServerName = artServerName
 
   return config
 }

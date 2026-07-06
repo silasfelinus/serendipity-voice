@@ -1,0 +1,126 @@
+// Real art submission to Kind Robots.
+//
+// Turns a draft art command into an authenticated call to the Kind Robots art
+// API. Two modes (see RuntimeConfig.artSubmitMode):
+//   - 'queue'    → POST /api/art/queue    (fast; a home relay generates later)
+//   - 'generate' → POST /api/art/generate (synchronous A1111; slower)
+//
+// Auth is the Kind Robots service/beta-admin token, sent as x-admin-token. That
+// credential passes every art guard and generates for free (no mana balance).
+// Everything here is gated behind config.enableArt + a configured token, so with
+// no token nothing is ever submitted and the runtime stays draft-only.
+
+import type { RuntimeConfig, ArtSubmitMode } from './runtime-config.js'
+import type { SerendipityCommand } from './commands.js'
+
+export type FetchLike = (
+  url: string,
+  init: {
+    method: string
+    headers: Record<string, string>
+    body: string
+    signal?: AbortSignal
+  },
+) => Promise<{
+  ok: boolean
+  status: number
+  json: () => Promise<unknown>
+}>
+
+export type ArtSubmitOutcome = {
+  ok: boolean
+  mode: ArtSubmitMode
+  status?: number | undefined
+  jobId?: number | undefined
+  imageId?: number | undefined
+  message: string
+}
+
+function sizeToWH(size?: string): { width?: number; height?: number } {
+  if (!size) return {}
+  const match = /^(\d{2,4})\s*x\s*(\d{2,4})$/i.exec(size.trim())
+  if (!match) return {}
+  return { width: Number(match[1]), height: Number(match[2]) }
+}
+
+function readId(data: unknown): number | undefined {
+  if (!data || typeof data !== 'object') return undefined
+  const record = data as Record<string, unknown>
+  const inner = record.data as Record<string, unknown> | undefined
+  const candidate = inner?.id ?? record.id
+  return typeof candidate === 'number' ? candidate : undefined
+}
+
+function readMessage(data: unknown): string | undefined {
+  if (data && typeof data === 'object') {
+    const message = (data as Record<string, unknown>).message
+    if (typeof message === 'string') return message
+  }
+  return undefined
+}
+
+export async function submitArtGeneration(
+  config: RuntimeConfig,
+  command: SerendipityCommand,
+  fetchImpl?: FetchLike,
+): Promise<ArtSubmitOutcome> {
+  const mode = config.artSubmitMode
+
+  if (!config.enableArt) {
+    return { ok: false, mode, message: 'Art generation is disabled (SERENDIPITY_ENABLE_ART).' }
+  }
+  if (!config.krServiceToken) {
+    return { ok: false, mode, message: 'No Kind Robots service token configured.' }
+  }
+
+  const prompt = (command.prompt ?? '').trim()
+  if (!prompt) return { ok: false, mode, message: 'No art prompt to submit.' }
+
+  const doFetch = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
+  if (!doFetch) return { ok: false, mode, message: 'No fetch implementation available.' }
+
+  const base = config.kindRobotsBaseUrl.replace(/\/+$/, '')
+  const { width, height } = sizeToWH(command.size)
+  const headers = {
+    'content-type': 'application/json',
+    'x-admin-token': config.krServiceToken,
+  }
+
+  const params: Record<string, unknown> = { promptString: prompt }
+  if (width && height) {
+    params.width = width
+    params.height = height
+  }
+  if (command.gallery) params.collectionLabel = command.gallery
+  if (config.artServerName) params.serverName = config.artServerName
+
+  try {
+    if (mode === 'generate') {
+      const res = await doFetch(`${base}/api/art/generate`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(params),
+      })
+      const data = await res.json().catch(() => undefined)
+      if (!res.ok) {
+        return { ok: false, mode, status: res.status, message: readMessage(data) ?? `Generate failed (${res.status}).` }
+      }
+      const imageId = readId(data)
+      return { ok: true, mode, status: res.status, imageId, message: `Generated image #${imageId ?? '?'}.` }
+    }
+
+    const res = await doFetch(`${base}/api/art/queue`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ engine: 'A1111', payload: params }),
+    })
+    const data = await res.json().catch(() => undefined)
+    if (!res.ok) {
+      return { ok: false, mode, status: res.status, message: readMessage(data) ?? `Queue failed (${res.status}).` }
+    }
+    const jobId = readId(data)
+    return { ok: true, mode, status: res.status, jobId, message: `Queued art job #${jobId ?? '?'}.` }
+  } catch (error) {
+    return { ok: false, mode, message: error instanceof Error ? error.message : 'Art submit failed.' }
+  }
+}
