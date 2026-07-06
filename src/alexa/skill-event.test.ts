@@ -19,7 +19,7 @@ const character = handleAlexaSkillEvent({
   },
 })
 assert.equal(character.response.shouldEndSession, true)
-assert.match(character.response.outputSpeech.text, /AMI says/)
+assert.match(character.response.outputSpeech.text, /Ami says/)
 assert.match(character.response.card?.content ?? '', /Stub character request/)
 
 const art = handleAlexaSkillEvent({
