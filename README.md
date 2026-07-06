@@ -97,6 +97,40 @@ Connecting a physical Echo is the human-gated step (alexa-integration t-010):
 it needs an Amazon custom skill pointed at a publicly reachable copy of
 `POST /api/alexa`. Nothing here publishes a skill or exposes an endpoint.
 
+## Real art generation
+
+By default art is a draft surfaced on the view. When explicitly enabled, an art
+request ("Serendipity, generate me an image of a fox") is submitted to the Kind
+Robots art API and actually generated.
+
+Enable it with env (see `.env.example`):
+
+```bash
+SERENDIPITY_ENABLE_ART=true
+SERENDIPITY_KR_SERVICE_TOKEN=<matches BETA_ADMIN_TOKEN on Kind Robots>
+SERENDIPITY_KIND_ROBOTS_BASE_URL=https://<your kind robots host>
+SERENDIPITY_ART_SUBMIT_MODE=queue   # or 'generate'
+```
+
+- The token is sent as `x-admin-token`; on Kind Robots it authenticates as the
+  service user and generates for free (no mana balance needed).
+- `queue` → `POST /api/art/queue` (fast enqueue; a home relay generates). This
+  is the Alexa-safe default — it returns before the slow render.
+- `generate` → `POST /api/art/generate` (synchronous A1111). Only use it when
+  Kind Robots and the Stable Diffusion server are fast/local, since Alexa's
+  request timeout is ~8s.
+- Kind Robots needs `JWT_SECRET` and `BETA_ADMIN_TOKEN` set, plus one active
+  `serverType='A1111'` Server row. Minimal generation body is `{ promptString }`.
+
+Try it locally without a device:
+
+```bash
+SERENDIPITY_ENABLE_ART=true SERENDIPITY_KR_SERVICE_TOKEN=... \
+SERENDIPITY_KIND_ROBOTS_BASE_URL=http://localhost:3000 npm run dev:web
+curl -s -X POST http://localhost:4173/api/alexa -H content-type:application/json \
+  --data '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"generate me an image of a fox"}}}}}'
+```
+
 ## Runtime shape
 
 Alexa devices invoke an Alexa custom skill through Amazon's skill path. This repo should provide the code we own around that path:

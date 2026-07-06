@@ -63,6 +63,25 @@ check('Serendipity: generate art of a robot fox painting a portal', {
   requiresConfirmation: false,
 })
 
+// The natural physical-Echo phrasing must resolve to an art prompt.
+check('Serendipity: generate me an image of a fox', {
+  domain: 'art',
+  artPrompt: 'a fox',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: make me a picture of a dragon', {
+  domain: 'art',
+  artPrompt: 'a dragon',
+  requiresConfirmation: false,
+})
+
+check('Serendipity: draw a fox', {
+  domain: 'art',
+  artPrompt: 'a fox',
+  requiresConfirmation: false,
+})
+
 check('Serendipity: waffles', {
   domain: 'unknown',
   requiresConfirmation: true,
@@ -153,4 +172,4 @@ check('Serendipity: surprise me', {
   requiresConfirmation: false,
 })
 
-console.log('voice-router: 20 checks passed')
+console.log('voice-router: 23 checks passed')

@@ -61,7 +61,7 @@ async function handleHandle(request: IncomingMessage, response: ServerResponse):
     return
   }
 
-  sendJson(response, 200, runVoiceRequest(text))
+  sendJson(response, 200, await runVoiceRequest(text))
 }
 
 // POST /api/alexa — the endpoint a real Alexa skill (or Lambda) would call with
@@ -74,7 +74,7 @@ async function handleAlexa(request: IncomingMessage, response: ServerResponse): 
 
   const body = await readBody(request)
   const event = (body ? JSON.parse(body) : { request: { type: 'LaunchRequest' } }) as AlexaSkillEvent
-  const { result, alexa } = runAlexaEvent(event)
+  const { result, alexa } = await runAlexaEvent(event)
   sendJson(response, 200, { ...alexa, result })
 }
 
