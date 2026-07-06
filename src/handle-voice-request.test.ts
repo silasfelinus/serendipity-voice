@@ -7,7 +7,7 @@ assert.equal(character.adapter, 'character')
 assert.equal(character.request.domain, 'character')
 assert.equal(character.request.characterSlug, 'ami')
 assert.equal(character.requiresConfirmation, false)
-assert.match(character.spokenText, /AMI says/)
+assert.match(character.spokenText, /Ami says/)
 
 const chat = handleVoiceRequest('Serendipity: what is my local relay doing')
 assert.equal(chat.adapter, 'chat')
