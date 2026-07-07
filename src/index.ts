@@ -4,8 +4,11 @@ export { parseSerendipityVoiceRequest, slugify, stripSerendipityPrefix } from '.
 export type { VoiceAdapterName, VoiceResponse } from './voice-response.js'
 export { makeVoiceResponse } from './voice-response.js'
 
-export type { RuntimeConfig, RuntimeMode } from './runtime-config.js'
+export type { RuntimeConfig, RuntimeMode, PersonMapping } from './runtime-config.js'
 export { loadRuntimeConfig } from './runtime-config.js'
+
+export type { VoiceIdentity } from './identity.js'
+export { resolvePersonIdentity } from './identity.js'
 
 export { handleVoiceRequest } from './handle-voice-request.js'
 

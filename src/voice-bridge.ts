@@ -11,11 +11,13 @@ import { handleVoiceRequest } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
 import {
   alexaEventToVoiceText,
+  extractPersonId,
   toAlexaResponse,
   type AlexaSkillEvent,
   type AlexaSkillResponse,
 } from './alexa/skill-event.js'
 import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
+import { resolvePersonIdentity, type VoiceIdentity } from './identity.js'
 import { submitArtGeneration, type FetchLike } from './art-submit.js'
 import type { VoiceResponse } from './voice-response.js'
 
@@ -28,18 +30,20 @@ export async function runVoiceRequest(
   now: Date = new Date(),
   config: RuntimeConfig = loadRuntimeConfig(),
   fetchImpl?: FetchLike,
+  identity?: VoiceIdentity,
 ): Promise<VoiceResponse> {
   let result = handleVoiceRequest(rawText)
 
   if (result.command?.target === 'art' && config.enableArt && config.krServiceToken) {
-    const outcome = await submitArtGeneration(config, result.command, fetchImpl)
+    const outcome = await submitArtGeneration(config, result.command, fetchImpl, identity)
     const prompt = result.command.prompt ?? 'your image'
+    const who = identity?.name ? `, ${identity.name}` : ''
 
     if (outcome.ok) {
       const spokenText =
         outcome.mode === 'generate'
-          ? `Done. I generated ${prompt}. Check your gallery.`
-          : `On it. I queued ${prompt}. It will appear in your gallery once it renders.`
+          ? `Done${who}. I generated ${prompt}. Check your gallery.`
+          : `On it${who}. I queued ${prompt}. It will appear in your gallery once it renders.`
       result = {
         ...result,
         spokenText,
@@ -70,6 +74,18 @@ export async function runAlexaEvent(
   config: RuntimeConfig = loadRuntimeConfig(),
   fetchImpl?: FetchLike,
 ): Promise<{ result: VoiceResponse; alexa: AlexaSkillResponse }> {
-  const result = await runVoiceRequest(alexaEventToVoiceText(event), now, config, fetchImpl)
+  const identity = resolvePersonIdentity(config, extractPersonId(event))
+
+  // First time an unmapped voice is heard, surface its personId on the feed so
+  // the operator can link it to a Kind Robots user in SERENDIPITY_PERSON_MAP.
+  if (identity.personId && !identity.known) {
+    publishMessage(
+      'system',
+      `Heard a new voice (personId ${identity.personId}). Add it to SERENDIPITY_PERSON_MAP to link a Kind Robots user.`,
+      now,
+    )
+  }
+
+  const result = await runVoiceRequest(alexaEventToVoiceText(event), now, config, fetchImpl, identity)
   return { result, alexa: toAlexaResponse(result) }
 }

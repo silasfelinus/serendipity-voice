@@ -9,6 +9,12 @@ export type RuntimeMode = 'local' | 'lambda' | 'relay'
 //                ~8s timeout; use only when KR + the SD server are fast/local.
 export type ArtSubmitMode = 'conductor' | 'queue' | 'generate'
 
+/** Links one Alexa voice profile (personId) to a Kind Robots user. */
+export type PersonMapping = {
+  userId: number
+  name?: string
+}
+
 export type RuntimeConfig = {
   mode: RuntimeMode
   enableArt: boolean
@@ -25,6 +31,14 @@ export type RuntimeConfig = {
   alexaVerifySignature: boolean
   /** Skill applicationId to require on Alexa requests (when verifying). */
   alexaSkillId?: string
+  /**
+   * Maps an Alexa voice-profile personId → a Kind Robots user, so different
+   * household members' requests are attributed to their own KR user. Populated
+   * from SERENDIPITY_PERSON_MAP (JSON). Empty by default.
+   */
+  personMap: Record<string, PersonMapping>
+  /** Kind Robots user to attribute requests to when no voice profile matches. */
+  defaultKrUserId?: number
 }
 
 type RuntimeEnv = Record<string, string | undefined>
@@ -50,6 +64,49 @@ function optionalString(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined
 }
 
+function optionalNumber(value: string | undefined): number | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed) return undefined
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+// Parse SERENDIPITY_PERSON_MAP. Accepts either shorthand
+//   {"amzn1.ask.person.ABC": 5}                       (personId → userId)
+// or full form
+//   {"amzn1.ask.person.ABC": {"userId": 5, "name": "Silas"}}
+// Malformed JSON or entries are skipped rather than throwing — a bad map should
+// degrade to "no personalization", never crash the runtime.
+function parsePersonMap(value: string | undefined): Record<string, PersonMapping> {
+  const raw = value?.trim()
+  if (!raw) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!parsed || typeof parsed !== 'object') return {}
+
+  const out: Record<string, PersonMapping> = {}
+  for (const [personId, entry] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!personId.trim()) continue
+    if (typeof entry === 'number' && Number.isFinite(entry)) {
+      out[personId] = { userId: entry }
+      continue
+    }
+    if (entry && typeof entry === 'object') {
+      const rec = entry as Record<string, unknown>
+      const userId = typeof rec.userId === 'number' ? rec.userId : Number(rec.userId)
+      if (!Number.isFinite(userId)) continue
+      const mapping: PersonMapping = { userId }
+      if (typeof rec.name === 'string' && rec.name.trim()) mapping.name = rec.name.trim()
+      out[personId] = mapping
+    }
+  }
+  return out
+}
+
 export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig {
   const config: RuntimeConfig = {
     mode: parseMode(env.SERENDIPITY_RUNTIME_MODE),
@@ -59,7 +116,11 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
     artSubmitMode: parseArtSubmitMode(env.SERENDIPITY_ART_SUBMIT_MODE),
     alexaVerifySignature: parseBoolean(env.SERENDIPITY_ALEXA_VERIFY_SIGNATURE, false),
+    personMap: parsePersonMap(env.SERENDIPITY_PERSON_MAP),
   }
+
+  const defaultKrUserId = optionalNumber(env.SERENDIPITY_DEFAULT_KR_USER_ID)
+  if (defaultKrUserId !== undefined) config.defaultKrUserId = defaultKrUserId
 
   const alexaSkillId = optionalString(env.SERENDIPITY_ALEXA_SKILL_ID)
   if (alexaSkillId) config.alexaSkillId = alexaSkillId

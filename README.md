@@ -150,6 +150,33 @@ When on, `/api/alexa` checks the `SignatureCertChainUrl`/`Signature` headers
 and applicationId matches). `/api/handle` (the local cockpit) is never verified,
 so local testing still works with it on. See `src/alexa/verify-request.ts`.
 
+## Per-person personalization (household → Kind Robots users)
+
+A shared Echo can attribute each request to the right Kind Robots user. When a
+household member with an Alexa **voice profile** speaks, the request carries a
+stable `personId` (`context.System.person.personId`). Map each one to a KR user:
+
+```bash
+# full form, or the "personId: userId" shorthand
+SERENDIPITY_PERSON_MAP={"amzn1.ask.person.ABC":{"userId":5,"name":"Silas"},"amzn1.ask.person.XYZ":9}
+SERENDIPITY_DEFAULT_KR_USER_ID=1   # optional: guests / profile-less devices
+```
+
+Then:
+
+- The resolved `userId` is attached to the art submission (`payload.userId` for
+  queue/generate, `userId` in the conductor request body) so KR can attribute
+  ownership to that person. (KR honoring owner-on-behalf-of is the consuming
+  half; the field is forward-compatible and ignored until then.)
+- Replies greet the person by name ("On it, **Silas**. I queued a fox…").
+- **Discovering a personId:** just have the person talk to the skill once — an
+  unmapped voice prints `Heard a new voice (personId …)` on the Serendipity view
+  feed. Copy that id into `SERENDIPITY_PERSON_MAP`.
+
+This is distinct from Alexa *account linking* (OAuth), which ties the whole
+Amazon account to a single user — no good for a shared household. `personId` is
+per-member.
+
 ## Home relay (renders queued art)
 
 The relay that claims ArtJobs and renders them on the local Stable Diffusion /
