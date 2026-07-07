@@ -28,7 +28,7 @@ const unknownMode = loadRuntimeConfig({ SERENDIPITY_RUNTIME_MODE: 'moonbase' })
 assert.equal(unknownMode.mode, 'local')
 
 // Art submission config.
-assert.equal(defaults.artSubmitMode, 'queue')
+assert.equal(defaults.artSubmitMode, 'conductor')
 assert.equal(defaults.krServiceToken, undefined)
 assert.equal(defaults.artServerName, undefined)
 
@@ -40,6 +40,7 @@ const artConfig = loadRuntimeConfig({
 assert.equal(artConfig.artSubmitMode, 'generate')
 assert.equal(artConfig.krServiceToken, 'secret-token')
 assert.equal(artConfig.artServerName, 'studio-a1111')
-assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'queue')
+assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }).artSubmitMode, 'queue')
+assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'conductor')
 
-console.log('runtime-config: 7 checks passed')
+console.log('runtime-config: 8 checks passed')

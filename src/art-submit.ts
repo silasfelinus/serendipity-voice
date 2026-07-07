@@ -1,13 +1,21 @@
 // Real art submission to Kind Robots.
 //
-// Turns a draft art command into an authenticated call to the Kind Robots art
-// API. Two modes (see RuntimeConfig.artSubmitMode):
-//   - 'queue'    → POST /api/art/queue    (fast; a home relay generates later)
-//   - 'generate' → POST /api/art/generate (synchronous A1111; slower)
+// Turns a draft art command into an authenticated request to Kind Robots. Per
+// the art-generator-connect routing policy, requests go THROUGH kind_robots
+// (it owns tokens, users, mana, persistence). Three modes (RuntimeConfig):
+//   - 'conductor' (default) → POST /api/conductor/art-request
+//       The documented "preferred conductor→kind_robots path" (the one
+//       scripts/request_art.py wraps). Fire-and-forget: kind_robots appends the
+//       request to the conductor art queue (projects/art-prompts.yaml) and a
+//       worker/relay generates it. This is the "add it to the queue file → a
+//       worker action generates it" flow — we produce the request, the worker
+//       consumes it.
+//   - 'queue'     → POST /api/art/queue    (durable ArtJob DB queue; home relay claims it)
+//   - 'generate'  → POST /api/art/generate (synchronous A1111; slower, Alexa-timeout risk)
 //
-// Auth is the Kind Robots service/beta-admin token, sent as x-admin-token. That
-// credential passes every art guard and generates for free (no mana balance).
-// Everything here is gated behind config.enableArt + a configured token, so with
+// Auth is the Kind Robots admin/service token. We send it under every alias the
+// KR guards accept (X-KR-API-Token, x-admin-token, x-api-key, Bearer) so one
+// token works across endpoints. Gated behind config.enableArt + a token: with
 // no token nothing is ever submitted and the runtime stays draft-only.
 
 import type { RuntimeConfig, ArtSubmitMode } from './runtime-config.js'
@@ -33,7 +41,16 @@ export type ArtSubmitOutcome = {
   status?: number | undefined
   jobId?: number | undefined
   imageId?: number | undefined
+  imagePath?: string | undefined
   message: string
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
 }
 
 function sizeToWH(size?: string): { width?: number; height?: number } {
@@ -43,20 +60,30 @@ function sizeToWH(size?: string): { width?: number; height?: number } {
   return { width: Number(match[1]), height: Number(match[2]) }
 }
 
+function authHeaders(token: string): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    'X-KR-API-Token': token,
+    'x-admin-token': token,
+    'x-api-key': token,
+    authorization: `Bearer ${token}`,
+  }
+}
+
+function record(data: unknown): Record<string, unknown> | undefined {
+  return data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined
+}
+
 function readId(data: unknown): number | undefined {
-  if (!data || typeof data !== 'object') return undefined
-  const record = data as Record<string, unknown>
-  const inner = record.data as Record<string, unknown> | undefined
-  const candidate = inner?.id ?? record.id
+  const top = record(data)
+  const inner = record(top?.data)
+  const candidate = inner?.id ?? top?.id
   return typeof candidate === 'number' ? candidate : undefined
 }
 
 function readMessage(data: unknown): string | undefined {
-  if (data && typeof data === 'object') {
-    const message = (data as Record<string, unknown>).message
-    if (typeof message === 'string') return message
-  }
-  return undefined
+  const message = record(data)?.message
+  return typeof message === 'string' ? message : undefined
 }
 
 export async function submitArtGeneration(
@@ -80,21 +107,48 @@ export async function submitArtGeneration(
   if (!doFetch) return { ok: false, mode, message: 'No fetch implementation available.' }
 
   const base = config.kindRobotsBaseUrl.replace(/\/+$/, '')
+  const headers = authHeaders(config.krServiceToken)
   const { width, height } = sizeToWH(command.size)
-  const headers = {
-    'content-type': 'application/json',
-    'x-admin-token': config.krServiceToken,
-  }
-
-  const params: Record<string, unknown> = { promptString: prompt }
-  if (width && height) {
-    params.width = width
-    params.height = height
-  }
-  if (command.gallery) params.collectionLabel = command.gallery
-  if (config.artServerName) params.serverName = config.artServerName
 
   try {
+    if (mode === 'conductor') {
+      // Mirror scripts/request_art.py: queue the request into the conductor art
+      // YAML via kind_robots, which commits it for a worker to generate.
+      const gallery = command.gallery ? slugify(command.gallery) : 'serendipity'
+      const imagePath = `/images/${gallery}/${slugify(prompt) || 'art'}.webp`
+      const body: Record<string, unknown> = {
+        src: imagePath,
+        prompt,
+        label: prompt,
+        variant: 'image',
+        pageUrl: `/${gallery}`,
+      }
+      const res = await doFetch(`${base}/api/conductor/art-request`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      })
+      const data = await res.json().catch(() => undefined)
+      if (!res.ok) {
+        return { ok: false, mode, status: res.status, message: readMessage(data) ?? `Request failed (${res.status}).` }
+      }
+      return {
+        ok: true,
+        mode,
+        status: res.status,
+        imagePath,
+        message: readMessage(data) ?? `Queued art request for "${prompt}".`,
+      }
+    }
+
+    const params: Record<string, unknown> = { promptString: prompt }
+    if (width && height) {
+      params.width = width
+      params.height = height
+    }
+    if (command.gallery) params.collectionLabel = command.gallery
+    if (config.artServerName) params.serverName = config.artServerName
+
     if (mode === 'generate') {
       const res = await doFetch(`${base}/api/art/generate`, {
         method: 'POST',
@@ -109,6 +163,7 @@ export async function submitArtGeneration(
       return { ok: true, mode, status: res.status, imageId, message: `Generated image #${imageId ?? '?'}.` }
     }
 
+    // mode === 'queue'
     const res = await doFetch(`${base}/api/art/queue`, {
       method: 'POST',
       headers,
