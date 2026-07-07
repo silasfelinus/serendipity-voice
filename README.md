@@ -107,20 +107,23 @@ Enable it with env (see `.env.example`):
 
 ```bash
 SERENDIPITY_ENABLE_ART=true
-SERENDIPITY_KR_SERVICE_TOKEN=<matches BETA_ADMIN_TOKEN on Kind Robots>
+SERENDIPITY_KR_SERVICE_TOKEN=<the KR admin token: KR_API_TOKEN / BETA_ADMIN_TOKEN>
 SERENDIPITY_KIND_ROBOTS_BASE_URL=https://<your kind robots host>
-SERENDIPITY_ART_SUBMIT_MODE=queue   # or 'generate'
+SERENDIPITY_ART_SUBMIT_MODE=conductor   # default; or 'queue' / 'generate'
 ```
 
-- The token is sent as `x-admin-token`; on Kind Robots it authenticates as the
-  service user and generates for free (no mana balance needed).
-- `queue` → `POST /api/art/queue` (fast enqueue; a home relay generates). This
-  is the Alexa-safe default — it returns before the slow render.
-- `generate` → `POST /api/art/generate` (synchronous A1111). Only use it when
-  Kind Robots and the Stable Diffusion server are fast/local, since Alexa's
-  request timeout is ~8s.
-- Kind Robots needs `JWT_SECRET` and `BETA_ADMIN_TOKEN` set, plus one active
-  `serverType='A1111'` Server row. Minimal generation body is `{ promptString }`.
+All modes go **through kind_robots** (the art-generator-connect routing policy).
+The token is sent under every alias the KR guards accept (`X-KR-API-Token`,
+`x-admin-token`, `x-api-key`, `Bearer`).
+
+- **`conductor`** (default) → `POST /api/conductor/art-request`, mirroring
+  `scripts/request_art.py`. Kind Robots appends the request to the conductor art
+  queue (`projects/art-prompts.yaml`) and a worker generates it. Fire-and-forget,
+  Alexa-safe. This is "make the request; the worker action generates it."
+- **`queue`** → `POST /api/art/queue` (durable ArtJob DB queue; the home relay
+  agent claims and renders it).
+- **`generate`** → `POST /api/art/generate` (synchronous A1111). Only when KR +
+  the SD server are fast/local, since Alexa's timeout is ~8s.
 
 Try it locally without a device:
 

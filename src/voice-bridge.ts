@@ -37,9 +37,9 @@ export async function runVoiceRequest(
 
     if (outcome.ok) {
       const spokenText =
-        outcome.mode === 'queue'
-          ? `On it. I queued ${prompt}. It will appear in your gallery shortly.`
-          : `Done. I generated ${prompt}. Check your gallery.`
+        outcome.mode === 'generate'
+          ? `Done. I generated ${prompt}. Check your gallery.`
+          : `On it. I queued ${prompt}. It will appear in your gallery once it renders.`
       result = {
         ...result,
         spokenText,

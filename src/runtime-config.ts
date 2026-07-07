@@ -1,11 +1,13 @@
 export type RuntimeMode = 'local' | 'lambda' | 'relay'
 
 // How the runtime submits a real art request to Kind Robots:
-// - 'queue'    → POST /api/art/queue (fast enqueue; a home relay generates).
-//                Alexa-safe: returns before the slow generation runs.
+// - 'conductor' (default) → POST /api/conductor/art-request. The documented
+//                preferred conductor→KR path (scripts/request_art.py): queues the
+//                request into the conductor art YAML for a worker to generate.
+// - 'queue'    → POST /api/art/queue (durable ArtJob DB queue; home relay claims).
 // - 'generate' → POST /api/art/generate (synchronous A1111). Can exceed Alexa's
 //                ~8s timeout; use only when KR + the SD server are fast/local.
-export type ArtSubmitMode = 'queue' | 'generate'
+export type ArtSubmitMode = 'conductor' | 'queue' | 'generate'
 
 export type RuntimeConfig = {
   mode: RuntimeMode
@@ -34,7 +36,9 @@ function parseMode(value: string | undefined): RuntimeMode {
 }
 
 function parseArtSubmitMode(value: string | undefined): ArtSubmitMode {
-  return value?.trim().toLowerCase() === 'generate' ? 'generate' : 'queue'
+  const mode = value?.trim().toLowerCase()
+  if (mode === 'generate' || mode === 'queue') return mode
+  return 'conductor'
 }
 
 function optionalString(value: string | undefined): string | undefined {

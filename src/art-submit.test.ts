@@ -45,6 +45,35 @@ const noToken = await submitArtGeneration(
 assert.equal(noToken.ok, false)
 assert.match(noToken.message, /token/i)
 
+// Conductor mode (default) posts to /api/conductor/art-request, request_art-style.
+let condUrl = ''
+let condBody: Record<string, unknown> = {}
+let condHeaders: Record<string, string> = {}
+const condFetch: FetchLike = async (url, init) => {
+  condUrl = url
+  condBody = JSON.parse(init.body)
+  condHeaders = init.headers
+  return { ok: true, status: 201, json: async () => ({ success: true, message: 'Art request added to Conductor.' }) }
+}
+const conductor = await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'conductor' }), command, condFetch)
+assert.equal(conductor.ok, true)
+assert.equal(conductor.mode, 'conductor')
+assert.equal(condUrl, 'https://kr.test/api/conductor/art-request')
+assert.equal(condHeaders['X-KR-API-Token'], 'svc-token')
+assert.equal(condBody.prompt, 'a fox')
+assert.equal(condBody.variant, 'image')
+assert.equal(condBody.src, '/images/critters/a-fox.webp')
+assert.match(conductor.message, /Conductor/)
+
+// The default mode is conductor when unspecified.
+let defUrl = ''
+const defFetch: FetchLike = async (url) => {
+  defUrl = url
+  return { ok: true, status: 201, json: async () => ({ success: true }) }
+}
+await submitArtGeneration(config({}), command, defFetch)
+assert.match(defUrl, /\/api\/conductor\/art-request$/)
+
 // Queue mode posts to /api/art/queue with the A1111 envelope + parsed size.
 let seenUrl = ''
 let seenBody: unknown = null
@@ -92,4 +121,4 @@ assert.equal(failed.ok, false)
 assert.equal(failed.status, 402)
 assert.match(failed.message, /Not enough mana/)
 
-console.log('art-submit: 16 checks passed')
+console.log('art-submit: 30 checks passed')
