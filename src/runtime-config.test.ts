@@ -43,4 +43,14 @@ assert.equal(artConfig.artServerName, 'studio-a1111')
 assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }).artSubmitMode, 'queue')
 assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'conductor')
 
-console.log('runtime-config: 8 checks passed')
+// Alexa signature-verification config.
+assert.equal(defaults.alexaVerifySignature, false)
+assert.equal(defaults.alexaSkillId, undefined)
+const alexaCfg = loadRuntimeConfig({
+  SERENDIPITY_ALEXA_VERIFY_SIGNATURE: 'true',
+  SERENDIPITY_ALEXA_SKILL_ID: 'amzn1.ask.skill.abc',
+})
+assert.equal(alexaCfg.alexaVerifySignature, true)
+assert.equal(alexaCfg.alexaSkillId, 'amzn1.ask.skill.abc')
+
+console.log('runtime-config: 11 checks passed')

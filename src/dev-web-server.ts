@@ -5,7 +5,10 @@ import { extname, join, normalize } from 'node:path'
 import { runVoiceRequest, runAlexaEvent } from './voice-bridge.js'
 import { commandsSince, messagesSince, publishMessage, busSnapshot } from './relay-bus.js'
 import type { AlexaSkillEvent } from './alexa/skill-event.js'
+import { verifyAlexaRequest } from './alexa/verify-request.js'
+import { loadRuntimeConfig } from './runtime-config.js'
 
+const runtimeConfig = loadRuntimeConfig()
 const port = Number(process.env.PORT || 4173)
 const publicDir = join(process.cwd(), 'public')
 
@@ -73,6 +76,29 @@ async function handleAlexa(request: IncomingMessage, response: ServerResponse): 
   }
 
   const body = await readBody(request)
+
+  // Verify the Amazon signature when enabled (required before public exposure).
+  // Local curl/simulation tests leave SERENDIPITY_ALEXA_VERIFY_SIGNATURE off.
+  if (runtimeConfig.alexaVerifySignature) {
+    const headerString = (name: string): string | undefined => {
+      const value = request.headers[name]
+      return Array.isArray(value) ? value[0] : value
+    }
+    const verdict = await verifyAlexaRequest(
+      body,
+      {
+        signatureCertChainUrl: headerString('signaturecertchainurl'),
+        signature: headerString('signature'),
+        signature256: headerString('signature-256'),
+      },
+      { skillId: runtimeConfig.alexaSkillId },
+    )
+    if (!verdict.valid) {
+      sendJson(response, 400, { error: `Alexa signature rejected: ${verdict.reason}` })
+      return
+    }
+  }
+
   const event = (body ? JSON.parse(body) : { request: { type: 'LaunchRequest' } }) as AlexaSkillEvent
   const { result, alexa } = await runAlexaEvent(event)
   sendJson(response, 200, { ...alexa, result })

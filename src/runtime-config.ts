@@ -21,6 +21,10 @@ export type RuntimeConfig = {
   krServiceToken?: string
   /** Optional A1111 Server name to target (else KR picks the default). */
   artServerName?: string
+  /** Verify the Amazon signature on POST /api/alexa (enable before public exposure). */
+  alexaVerifySignature: boolean
+  /** Skill applicationId to require on Alexa requests (when verifying). */
+  alexaSkillId?: string
 }
 
 type RuntimeEnv = Record<string, string | undefined>
@@ -54,7 +58,11 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
     kindRobotsBaseUrl: env.SERENDIPITY_KIND_ROBOTS_BASE_URL?.trim() || 'http://localhost:3000',
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
     artSubmitMode: parseArtSubmitMode(env.SERENDIPITY_ART_SUBMIT_MODE),
+    alexaVerifySignature: parseBoolean(env.SERENDIPITY_ALEXA_VERIFY_SIGNATURE, false),
   }
+
+  const alexaSkillId = optionalString(env.SERENDIPITY_ALEXA_SKILL_ID)
+  if (alexaSkillId) config.alexaSkillId = alexaSkillId
 
   const musicLibraryRoot = optionalString(env.SERENDIPITY_MUSIC_LIBRARY_ROOT)
   if (musicLibraryRoot) config.musicLibraryRoot = musicLibraryRoot
