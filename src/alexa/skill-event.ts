@@ -1,3 +1,4 @@
+import '../load-env.js' // populate process.env from .env before any config load
 import { handleVoiceRequest } from '../handle-voice-request.js'
 import type { VoiceResponse } from '../voice-response.js'
 

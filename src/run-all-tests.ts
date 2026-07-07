@@ -1,3 +1,4 @@
+import './load-env.test.js'
 import './runtime-config.test.js'
 import './voice-router.test.js'
 import './handle-voice-request.test.js'
