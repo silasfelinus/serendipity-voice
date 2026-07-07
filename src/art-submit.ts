@@ -20,6 +20,7 @@
 
 import type { RuntimeConfig, ArtSubmitMode } from './runtime-config.js'
 import type { SerendipityCommand } from './commands.js'
+import type { VoiceIdentity } from './identity.js'
 
 export type FetchLike = (
   url: string,
@@ -90,8 +91,13 @@ export async function submitArtGeneration(
   config: RuntimeConfig,
   command: SerendipityCommand,
   fetchImpl?: FetchLike,
+  identity?: VoiceIdentity,
 ): Promise<ArtSubmitOutcome> {
   const mode = config.artSubmitMode
+  // When a voice profile (or default) resolves to a Kind Robots user, attach it
+  // so KR can attribute ownership to that household member. Forward-compatible:
+  // KR ignores it until it honors owner-on-behalf-of; the token still authorizes.
+  const ownerUserId = identity?.userId
 
   if (!config.enableArt) {
     return { ok: false, mode, message: 'Art generation is disabled (SERENDIPITY_ENABLE_ART).' }
@@ -123,6 +129,7 @@ export async function submitArtGeneration(
         variant: 'image',
         pageUrl: `/${gallery}`,
       }
+      if (ownerUserId !== undefined) body.userId = ownerUserId
       const res = await doFetch(`${base}/api/conductor/art-request`, {
         method: 'POST',
         headers,
@@ -148,6 +155,7 @@ export async function submitArtGeneration(
     }
     if (command.gallery) params.collectionLabel = command.gallery
     if (config.artServerName) params.serverName = config.artServerName
+    if (ownerUserId !== undefined) params.userId = ownerUserId
 
     if (mode === 'generate') {
       const res = await doFetch(`${base}/api/art/generate`, {

@@ -1,5 +1,6 @@
 import './load-env.test.js'
 import './runtime-config.test.js'
+import './identity.test.js'
 import './voice-router.test.js'
 import './handle-voice-request.test.js'
 import './alexa/skill-event.test.js'

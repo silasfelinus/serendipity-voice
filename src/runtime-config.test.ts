@@ -53,4 +53,16 @@ const alexaCfg = loadRuntimeConfig({
 assert.equal(alexaCfg.alexaVerifySignature, true)
 assert.equal(alexaCfg.alexaSkillId, 'amzn1.ask.skill.abc')
 
-console.log('runtime-config: 11 checks passed')
+// Personalization config: person map (full + shorthand) and default user.
+assert.deepEqual(defaults.personMap, {})
+assert.equal(defaults.defaultKrUserId, undefined)
+const personCfg = loadRuntimeConfig({
+  SERENDIPITY_PERSON_MAP: '{"p.a": {"userId": 5, "name": "Silas"}, "p.b": 9}',
+  SERENDIPITY_DEFAULT_KR_USER_ID: '1',
+})
+assert.deepEqual(personCfg.personMap['p.a'], { userId: 5, name: 'Silas' })
+assert.deepEqual(personCfg.personMap['p.b'], { userId: 9 })
+assert.equal(personCfg.defaultKrUserId, 1)
+assert.deepEqual(loadRuntimeConfig({ SERENDIPITY_PERSON_MAP: 'garbage{' }).personMap, {})
+
+console.log('runtime-config: 17 checks passed')

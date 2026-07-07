@@ -17,6 +17,18 @@ type AlexaRequest = {
 
 export type AlexaSkillEvent = {
   request?: AlexaRequest
+  // context.System.person carries the recognized speaker's voice-profile id
+  // (personalization). context.System.application / session.application carry
+  // the skill's applicationId.
+  context?: {
+    System?: {
+      person?: { personId?: string } | null
+      application?: { applicationId?: string }
+    }
+  }
+  session?: {
+    application?: { applicationId?: string }
+  }
 }
 
 export type AlexaSkillResponse = {
@@ -51,6 +63,20 @@ export function extractRequestText(event: AlexaSkillEvent): string | undefined {
   ]
 
   return possibleSlots.find((value): value is string => Boolean(value?.trim()))
+}
+
+// The recognized speaker's voice-profile id, when personalization surfaced one.
+export function extractPersonId(event: AlexaSkillEvent): string | undefined {
+  const personId = event.context?.System?.person?.personId
+  return personId?.trim() ? personId : undefined
+}
+
+// The skill's applicationId, handy for discovery/logging (it's what you'd put in
+// SERENDIPITY_ALEXA_SKILL_ID). Present on both context and session.
+export function extractApplicationId(event: AlexaSkillEvent): string | undefined {
+  const appId =
+    event.context?.System?.application?.applicationId ?? event.session?.application?.applicationId
+  return appId?.trim() ? appId : undefined
 }
 
 // Convert an Alexa event into the raw "Serendipity: <request>" contract string

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { handleAlexaSkillEvent } from './skill-event.js'
+import { handleAlexaSkillEvent, extractPersonId, extractApplicationId } from './skill-event.js'
 
 const launch = handleAlexaSkillEvent({ request: { type: 'LaunchRequest' } })
 assert.equal(launch.version, '1.0')
@@ -52,4 +52,28 @@ assert.equal(control.response.shouldEndSession, true)
 assert.match(control.response.outputSpeech.text, /Turning butterflies on/)
 assert.match(control.response.card?.content ?? '', /Animation control/)
 
-console.log('skill-event: 4 checks passed')
+// Personalization + skill-id extraction from the event context/session.
+assert.equal(
+  extractPersonId({
+    request: { type: 'IntentRequest' },
+    context: { System: { person: { personId: 'amzn1.ask.person.SILAS' } } },
+  }),
+  'amzn1.ask.person.SILAS',
+)
+assert.equal(extractPersonId({ request: { type: 'LaunchRequest' } }), undefined)
+assert.equal(extractPersonId({ request: {}, context: { System: { person: null } } }), undefined)
+
+assert.equal(
+  extractApplicationId({
+    request: {},
+    context: { System: { application: { applicationId: 'amzn1.ask.skill.ABC' } } },
+  }),
+  'amzn1.ask.skill.ABC',
+)
+assert.equal(
+  extractApplicationId({ request: {}, session: { application: { applicationId: 'amzn1.ask.skill.XYZ' } } }),
+  'amzn1.ask.skill.XYZ',
+)
+assert.equal(extractApplicationId({ request: {} }), undefined)
+
+console.log('skill-event: 10 checks passed')
