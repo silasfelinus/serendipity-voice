@@ -77,5 +77,9 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  // Reflect .env when run as the `config` verify command, so operators see the
+  // same config the server will load. Dynamic import keeps this module pure for
+  // library/test imports (which pass explicit env to loadRuntimeConfig).
+  await import('./load-env.js')
   console.log(JSON.stringify(loadRuntimeConfig(), null, 2))
 }

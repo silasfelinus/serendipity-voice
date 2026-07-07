@@ -1,3 +1,4 @@
+import './load-env.js' // must be first: populate process.env before config loads
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'

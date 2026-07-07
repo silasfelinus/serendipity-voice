@@ -1,3 +1,4 @@
+import './load-env.js' // populate process.env from .env before any config load
 import { handleArtRequest } from './adapters/art-adapter.js'
 import { handleCharacterRequest } from './adapters/character-adapter.js'
 import { handleChatRequest } from './adapters/chat-adapter.js'

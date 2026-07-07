@@ -1,3 +1,4 @@
+import '../load-env.js' // populate process.env from .env before any config load
 import { readFileSync } from 'node:fs'
 
 import { handleAlexaSkillEvent, type AlexaSkillEvent } from './skill-event.js'
