@@ -134,40 +134,14 @@ curl -s -X POST http://localhost:4173/api/alexa -H content-type:application/json
   --data '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"generate me an image of a fox"}}}}}'
 ```
 
-## Home relay agent (`npm run relay`)
+## Home relay (renders queued art)
 
-The relay closes the art loop. It runs on the box next to your Stable Diffusion
-server and **polls the Kind Robots ArtJob queue outward** (no inbound exposure of
-your home network), renders each claimed job on local A1111, uploads the result,
-and reports completion:
-
-```text
-loop: POST /api/art/queue/claim         (claim next A1111 job)
-      POST {A1111}/sdapi/v1/txt2img     (render on localhost)
-      POST /api/art/save-generated      (upload base64 -> ArtImage id)
-      POST /api/art/queue/{id}/complete (report success + artImageId)
-```
-
-Config (see `.env.example`): reuses `SERENDIPITY_KR_SERVICE_TOKEN` +
-`SERENDIPITY_KIND_ROBOTS_BASE_URL`, plus `SERENDIPITY_A1111_URL` (default
-`http://127.0.0.1:7860`) and `SERENDIPITY_RELAY_USER_ID` (the KR service user id,
-default 1 — uploaded art is attributed to that user).
-
-Run it under pm2 so it survives crashes/reboots:
-
-```bash
-npm install -g pm2
-cp .env.example .env    # fill in token + URLs
-pm2 start ecosystem.config.cjs
-pm2 save && pm2 startup  # persist across reboots
-pm2 logs serendipity-relay
-```
-
-Notes: A1111 is first-class; `COMFY` jobs are declined (not claimed) until a
-Comfy renderer is added. A failed render is reported back so Kind Robots retries
-(attempts are tracked server-side); if the box is offline, jobs simply wait
-PENDING. This is what turns the queued `requests:` (including voice art) into
-rendered images.
+The relay that claims ArtJobs and renders them on the local Stable Diffusion /
+ComfyUI box is **not in this repo** — it is `relay_agent.py` in
+`silasfelinus/conductor/ops/home-server/` (the `kr-relay` pm2 process). It polls
+the Kind Robots ArtJob queue outward, renders, uploads, and completes each job,
+turning the queued `requests:` (including Serendipity voice art) into rendered
+images. This runtime only *produces* requests; the conductor relay consumes them.
 
 ## Runtime shape
 
