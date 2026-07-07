@@ -134,6 +134,22 @@ curl -s -X POST http://localhost:4173/api/alexa -H content-type:application/json
   --data '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"generate me an image of a fox"}}}}}'
 ```
 
+## Alexa request verification
+
+Before `POST /api/alexa` is publicly reachable, enable Amazon signature
+verification so forged requests are rejected:
+
+```bash
+SERENDIPITY_ALEXA_VERIFY_SIGNATURE=true
+SERENDIPITY_ALEXA_SKILL_ID=amzn1.ask.skill.<your-skill-id>   # optional but recommended
+```
+
+When on, `/api/alexa` checks the `SignatureCertChainUrl`/`Signature` headers
+(cert URL is a real Amazon S3 `/echo.api/` URL, cert valid + SAN
+`echo-api.amazon.com`, body signature verifies, `request.timestamp` within 150s,
+and applicationId matches). `/api/handle` (the local cockpit) is never verified,
+so local testing still works with it on. See `src/alexa/verify-request.ts`.
+
 ## Home relay (renders queued art)
 
 The relay that claims ArtJobs and renders them on the local Stable Diffusion /
