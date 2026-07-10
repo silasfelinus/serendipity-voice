@@ -14,7 +14,7 @@ $tsxPath = Join-Path $repoRoot 'node_modules\tsx\dist\cli.mjs'
 $pm2Home = Join-Path $env:USERPROFILE '.pm2'
 $startupLog = Join-Path $pm2Home 'startup.log'
 
-function Get-ExecutableCommand {
+function Find-ExecutableCommand {
   param(
     [Parameter(Mandatory = $true)]
     [string[]]$Names
@@ -27,7 +27,102 @@ function Get-ExecutableCommand {
     }
   }
 
+  return $null
+}
+
+function Get-ExecutableCommand {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string[]]$Names
+  )
+
+  $path = Find-ExecutableCommand -Names $Names
+  if ($path) {
+    return $path
+  }
+
   throw "Could not find any of these commands on PATH: $($Names -join ', ')"
+}
+
+function Find-InstalledCloudflared {
+  $path = Find-ExecutableCommand -Names @('cloudflared.exe', 'cloudflared')
+  if ($path) {
+    return $path
+  }
+
+  $candidatePaths = @(
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe'),
+    (Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe')
+  )
+
+  if (${env:ProgramFiles(x86)}) {
+    $candidatePaths += Join-Path ${env:ProgramFiles(x86)} 'cloudflared\cloudflared.exe'
+  }
+
+  foreach ($candidatePath in $candidatePaths) {
+    if (Test-Path $candidatePath) {
+      return (Resolve-Path $candidatePath).Path
+    }
+  }
+
+  $wingetPackages = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+  if (Test-Path $wingetPackages) {
+    $packageExecutable = Get-ChildItem `
+      -Path $wingetPackages `
+      -Filter 'cloudflared.exe' `
+      -File `
+      -Recurse `
+      -ErrorAction SilentlyContinue |
+      Where-Object { $_.FullName -match 'Cloudflare\.cloudflared' } |
+      Select-Object -First 1
+
+    if ($packageExecutable) {
+      return $packageExecutable.FullName
+    }
+  }
+
+  return $null
+}
+
+function Install-Cloudflared {
+  $wingetPath = Find-ExecutableCommand -Names @('winget.exe', 'winget')
+  if (-not $wingetPath) {
+    throw @"
+Cloudflared is not installed and WinGet is unavailable.
+Install the Windows 64-bit cloudflared executable from Cloudflare, then rerun:
+  npm run setup:windows
+You can also set CLOUDFLARED_BIN in .env to the full cloudflared.exe path.
+"@
+  }
+
+  Write-Host 'Cloudflared was not found. Installing Cloudflare.cloudflared with WinGet...'
+  & $wingetPath install `
+    --id Cloudflare.cloudflared `
+    --exact `
+    --source winget `
+    --accept-source-agreements `
+    --accept-package-agreements `
+    --silent `
+    --disable-interactivity
+
+  if ($LASTEXITCODE -ne 0) {
+    throw "WinGet could not install Cloudflare.cloudflared (exit code $LASTEXITCODE)."
+  }
+
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $env:Path = "$machinePath;$userPath"
+
+  $installedPath = Find-InstalledCloudflared
+  if (-not $installedPath) {
+    throw @"
+WinGet reported success, but cloudflared.exe could not be located.
+Open a new PowerShell window and rerun:
+  npm run setup:windows
+"@
+  }
+
+  return $installedPath
 }
 
 function Get-ConfiguredCloudflared {
@@ -42,9 +137,9 @@ function Get-ConfiguredCloudflared {
             return (Resolve-Path $value).Path
           }
 
-          $configuredCommand = Get-Command $value -ErrorAction SilentlyContinue
+          $configuredCommand = Find-ExecutableCommand -Names @($value)
           if ($configuredCommand) {
-            return $configuredCommand.Source
+            return $configuredCommand
           }
 
           throw "CLOUDFLARED_BIN is set in .env, but it cannot be found: $value"
@@ -53,7 +148,12 @@ function Get-ConfiguredCloudflared {
     }
   }
 
-  return Get-ExecutableCommand -Names @('cloudflared.exe', 'cloudflared')
+  $installedPath = Find-InstalledCloudflared
+  if ($installedPath) {
+    return $installedPath
+  }
+
+  return Install-Cloudflared
 }
 
 if (-not (Test-Path $ecosystemPath)) {
@@ -63,6 +163,10 @@ if (-not (Test-Path $ecosystemPath)) {
 $pm2Path = Get-ExecutableCommand -Names @('pm2.cmd', 'pm2')
 $npmPath = Get-ExecutableCommand -Names @('npm.cmd', 'npm')
 $cloudflaredPath = Get-ConfiguredCloudflared
+
+# Pin the absolute executable path into the PM2 environment. This avoids relying
+# on a newly changed Windows PATH and survives `pm2 save` / `pm2 resurrect`.
+$env:CLOUDFLARED_BIN = $cloudflaredPath
 
 if (-not (Test-Path $tsxPath)) {
   Write-Host 'Installing serendipity-voice dependencies...'
