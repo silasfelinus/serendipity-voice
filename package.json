@@ -10,6 +10,7 @@
     "config": "tsx src/runtime-config.ts",
     "dev:web": "tsx src/dev-web-server.ts",
     "dev:tunnel": "tsx src/dev-tunnel.ts",
+    "setup:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows-pm2.ps1",
     "alexa:event": "tsx src/alexa/skill-event.ts",
     "alexa:fixture": "tsx src/alexa/run-fixture.ts",
     "alexa:sample:launch": "tsx src/alexa/run-fixture.ts fixtures/alexa-launch-request.json",
