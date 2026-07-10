@@ -12,7 +12,40 @@ The word **relay** currently refers to two unrelated seams. Do not run either pr
 
 Do not manually run `npm run dev:web` while PM2 is already running `serendipity-voice` on the same port. The second copy will either fail with `EADDRINUSE` or create confusing split state if it uses another port.
 
-## PM2 setup for this repo
+## Windows: install and restore automatically after reboot
+
+From PowerShell in the `serendipity-voice` folder:
+
+```powershell
+npm run setup:windows
+```
+
+The setup command is idempotent. It:
+
+1. installs dependencies when needed;
+2. verifies that PM2 and Cloudflared are available;
+3. starts or refreshes `serendipity-voice` and `serendipity-tunnel` from `ecosystem.config.cjs`;
+4. runs `pm2 save`, preserving the complete current PM2 list, including existing processes such as `comfyui`, `sd-webui`, and `kr-relay`;
+5. registers a Windows Scheduled Task named `PM2 Resurrect` for the current user.
+
+The Scheduled Task waits 20 seconds after Windows logon and runs `pm2 resurrect`. This restores every process saved in PM2's dump file. It does not create duplicate entries.
+
+The task runs at user logon rather than before login. That is the appropriate behavior for an active Windows development computer where Node, PM2, Cloudflared, and the local GPU tools run in the user's environment.
+
+Inspect the startup task and log:
+
+```powershell
+Get-ScheduledTask -TaskName 'PM2 Resurrect'
+Get-Content "$HOME\.pm2\startup.log" -Tail 100
+```
+
+To replace the task later, rerun `npm run setup:windows`. To remove only the boot task:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'PM2 Resurrect' -Confirm:$false
+```
+
+## PM2 setup without the Windows helper
 
 From the `serendipity-voice` folder:
 
