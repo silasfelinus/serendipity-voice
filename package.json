@@ -9,6 +9,7 @@
     "handle": "tsx src/handle-voice-request.ts",
     "config": "tsx src/runtime-config.ts",
     "dev:web": "tsx src/dev-web-server.ts",
+    "dev:tunnel": "tsx src/dev-tunnel.ts",
     "alexa:event": "tsx src/alexa/skill-event.ts",
     "alexa:fixture": "tsx src/alexa/run-fixture.ts",
     "alexa:sample:launch": "tsx src/alexa/run-fixture.ts fixtures/alexa-launch-request.json",
