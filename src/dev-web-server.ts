@@ -49,6 +49,29 @@ async function readBody(request: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+function summarizeAlexaEvent(event: AlexaSkillEvent): {
+  requestType: string
+  intent?: string
+  slots?: Record<string, string | undefined>
+} {
+  const intent = event.request?.intent
+  const slots = intent?.slots
+    ? Object.fromEntries(Object.entries(intent.slots).map(([name, slot]) => [name, slot?.value]))
+    : undefined
+
+  const summary: {
+    requestType: string
+    intent?: string
+    slots?: Record<string, string | undefined>
+  } = {
+    requestType: event.request?.type ?? 'unknown',
+  }
+
+  if (intent?.name) summary.intent = intent.name
+  if (slots && Object.keys(slots).length > 0) summary.slots = slots
+  return summary
+}
+
 // POST /api/handle — route a typed request (local cockpit) and publish results.
 async function handleHandle(request: IncomingMessage, response: ServerResponse): Promise<void> {
   if (request.method !== 'POST') {
@@ -95,13 +118,20 @@ async function handleAlexa(request: IncomingMessage, response: ServerResponse): 
       { skillId: runtimeConfig.alexaSkillId },
     )
     if (!verdict.valid) {
+      console.warn(`[alexa] rejected request: ${verdict.reason}`)
       sendJson(response, 400, { error: `Alexa signature rejected: ${verdict.reason}` })
       return
     }
   }
 
   const event = (body ? JSON.parse(body) : { request: { type: 'LaunchRequest' } }) as AlexaSkillEvent
+  console.log(`[alexa] request ${JSON.stringify(summarizeAlexaEvent(event))}`)
+
   const { result, alexa } = await runAlexaEvent(event)
+  console.log(
+    `[alexa] response adapter=${result.adapter} speech=${JSON.stringify(alexa.response.outputSpeech.text)}`,
+  )
+
   sendJson(response, 200, { ...alexa, result })
 }
 
