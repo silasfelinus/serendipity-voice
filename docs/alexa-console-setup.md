@@ -2,6 +2,14 @@
 
 The HTTPS backend can be healthy while the physical Echo still fails to invoke it. Alexa only sends an `IntentRequest` after the interaction model maps the spoken words to an intent.
 
+## Invocation name
+
+The interaction model uses the two-word invocation name:
+
+`miss serendipity`
+
+Say it naturally as “Miss Serendipity.” The honorific is intentionally part of the skill name, which helps distinguish the custom skill from Alexa's general handling of the word “serendipity.”
+
 ## Install the model
 
 1. Open the Serendipity custom skill in the Alexa developer console.
@@ -19,7 +27,7 @@ The HTTPS backend can be healthy while the physical Echo still fails to invoke i
 
 In the simulator or on a device signed in to the same Amazon account, say:
 
-`Alexa, ask Serendipity to run a connection test.`
+`Alexa, ask Miss Serendipity to run a connection test.`
 
 The exact response must be:
 
@@ -31,13 +39,13 @@ The dedicated `SerendipityConnectionTestIntent` makes this test independent of t
 
 `AMAZON.SearchQuery` requires a carrier phrase in every sample utterance. The supplied model therefore accepts requests such as:
 
-- `Alexa, ask Serendipity to handle turn butterflies on.`
-- `Alexa, ask Serendipity to process set the theme to synthwave.`
-- `Alexa, ask Serendipity to handle create an image of a robot fox.`
+- `Alexa, ask Miss Serendipity to handle turn butterflies on.`
+- `Alexa, ask Miss Serendipity to process set the theme to synthwave.`
+- `Alexa, ask Miss Serendipity to handle create an image of a robot fox.`
 
 Alexa sends only the `{request}` slot value to the backend, so Serendipity Voice receives `turn butterflies on`, `set the theme to synthwave`, and so on.
 
-Natural phrases without a carrier, such as `Alexa, ask Serendipity to turn butterflies on`, need dedicated sample utterances/intents added to the interaction model. Backend parsing alone cannot make Alexa route phrases that its model did not recognize.
+Natural phrases without a carrier, such as `Alexa, ask Miss Serendipity to turn butterflies on`, need dedicated sample utterances/intents added to the interaction model. Backend parsing alone cannot make Alexa route phrases that its model did not recognize.
 
 ## Debugging
 
