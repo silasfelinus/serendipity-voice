@@ -1,11 +1,41 @@
 import assert from 'node:assert/strict'
 
-import { handleAlexaSkillEvent, extractPersonId, extractApplicationId } from './skill-event.js'
+import {
+  CONNECTION_CHECK_PHRASE,
+  handleAlexaSkillEvent,
+  extractPersonId,
+  extractApplicationId,
+} from './skill-event.js'
 
 const launch = handleAlexaSkillEvent({ request: { type: 'LaunchRequest' } })
 assert.equal(launch.version, '1.0')
 assert.equal(launch.response.shouldEndSession, false)
 assert.match(launch.response.outputSpeech.text, /What would you like Serendipity to do/)
+
+const connectionCheck = handleAlexaSkillEvent({
+  request: {
+    type: 'IntentRequest',
+    intent: {
+      name: 'SerendipityRequestIntent',
+      slots: {
+        request: { name: 'request', value: 'connection test' },
+      },
+    },
+  },
+})
+assert.equal(connectionCheck.response.shouldEndSession, true)
+assert.equal(connectionCheck.response.outputSpeech.text, CONNECTION_CHECK_PHRASE)
+assert.equal(connectionCheck.response.card?.content, CONNECTION_CHECK_PHRASE)
+
+const dedicatedConnectionIntent = handleAlexaSkillEvent({
+  request: {
+    type: 'IntentRequest',
+    intent: {
+      name: 'SerendipityConnectionTestIntent',
+    },
+  },
+})
+assert.equal(dedicatedConnectionIntent.response.outputSpeech.text, CONNECTION_CHECK_PHRASE)
 
 const character = handleAlexaSkillEvent({
   request: {
@@ -76,4 +106,4 @@ assert.equal(
 )
 assert.equal(extractApplicationId({ request: {} }), undefined)
 
-console.log('skill-event: 10 checks passed')
+console.log('skill-event: 12 checks passed')
