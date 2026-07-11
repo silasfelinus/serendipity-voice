@@ -1,0 +1,54 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "serendipity",
+      "intents": [
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "SerendipityConnectionTestIntent",
+          "slots": [],
+          "samples": [
+            "run a connection test",
+            "test the connection",
+            "check the connection",
+            "ping the home server",
+            "say the test phrase"
+          ]
+        },
+        {
+          "name": "SerendipityRequestIntent",
+          "slots": [
+            {
+              "name": "request",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "handle {request}",
+            "process {request}",
+            "please handle {request}",
+            "please process {request}",
+            "run command {request}",
+            "do the request {request}"
+          ]
+        }
+      ],
+      "types": []
+    }
+  }
+}
