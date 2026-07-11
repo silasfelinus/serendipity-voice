@@ -47,6 +47,9 @@ export type AlexaSkillResponse = {
   }
 }
 
+export const CONNECTION_CHECK_PHRASE =
+  'Serendipity connection confirmed. The skill reached the home voice server.'
+
 export function extractRequestText(event: AlexaSkillEvent): string | undefined {
   const request = event.request
 
@@ -63,6 +66,37 @@ export function extractRequestText(event: AlexaSkillEvent): string | undefined {
   ]
 
   return possibleSlots.find((value): value is string => Boolean(value?.trim()))
+}
+
+export function isConnectionCheck(event: AlexaSkillEvent): boolean {
+  if (event.request?.intent?.name === 'SerendipityConnectionTestIntent') {
+    return true
+  }
+
+  const requestText = extractRequestText(event)?.trim().toLowerCase()
+  if (!requestText) return false
+
+  return /^(connection test|test connection|test the connection|run (a )?connection test|do a connection test|ping|return test phrase|say test phrase)$/.test(
+    requestText,
+  )
+}
+
+export function connectionCheckResponse(): AlexaSkillResponse {
+  return {
+    version: '1.0',
+    response: {
+      shouldEndSession: true,
+      outputSpeech: {
+        type: 'PlainText',
+        text: CONNECTION_CHECK_PHRASE,
+      },
+      card: {
+        type: 'Simple',
+        title: 'Serendipity connection check',
+        content: CONNECTION_CHECK_PHRASE,
+      },
+    },
+  }
 }
 
 // The recognized speaker's voice-profile id, when personalization surfaced one.
@@ -105,6 +139,10 @@ export function toAlexaResponse(result: VoiceResponse): AlexaSkillResponse {
 }
 
 export function handleAlexaSkillEvent(event: AlexaSkillEvent): AlexaSkillResponse {
+  if (isConnectionCheck(event)) {
+    return connectionCheckResponse()
+  }
+
   return toAlexaResponse(handleVoiceRequest(alexaEventToVoiceText(event)))
 }
 
