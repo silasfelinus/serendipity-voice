@@ -76,7 +76,7 @@ export function isConnectionCheck(event: AlexaSkillEvent): boolean {
   const requestText = extractRequestText(event)?.trim().toLowerCase()
   if (!requestText) return false
 
-  return /^(connection test|test connection|test the connection|ping|return test phrase|say test phrase)$/.test(
+  return /^(connection test|test connection|test the connection|run (a )?connection test|do a connection test|ping|return test phrase|say test phrase)$/.test(
     requestText,
   )
 }
