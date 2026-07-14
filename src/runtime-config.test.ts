@@ -5,6 +5,7 @@ import { loadRuntimeConfig } from './runtime-config.js'
 const defaults = loadRuntimeConfig({})
 assert.equal(defaults.mode, 'local')
 assert.equal(defaults.enableArt, false)
+assert.equal(defaults.enableChat, false)
 assert.equal(defaults.enableMusic, false)
 assert.equal(defaults.kindRobotsBaseUrl, 'http://localhost:3000')
 assert.equal(defaults.conductorRepo, 'silasfelinus/conductor')
@@ -13,6 +14,7 @@ assert.equal(defaults.musicLibraryRoot, undefined)
 const configured = loadRuntimeConfig({
   SERENDIPITY_RUNTIME_MODE: 'relay',
   SERENDIPITY_ENABLE_ART: 'true',
+  SERENDIPITY_ENABLE_CHAT: 'true',
   SERENDIPITY_ENABLE_MUSIC: '1',
   SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kind-robots.local',
   SERENDIPITY_CONDUCTOR_REPO: 'silasfelinus/conductor',
@@ -20,6 +22,7 @@ const configured = loadRuntimeConfig({
 })
 assert.equal(configured.mode, 'relay')
 assert.equal(configured.enableArt, true)
+assert.equal(configured.enableChat, true)
 assert.equal(configured.enableMusic, true)
 assert.equal(configured.kindRobotsBaseUrl, 'https://kind-robots.local')
 assert.equal(configured.musicLibraryRoot, '/music')
@@ -65,4 +68,4 @@ assert.deepEqual(personCfg.personMap['p.b'], { userId: 9 })
 assert.equal(personCfg.defaultKrUserId, 1)
 assert.deepEqual(loadRuntimeConfig({ SERENDIPITY_PERSON_MAP: 'garbage{' }).personMap, {})
 
-console.log('runtime-config: 17 checks passed')
+console.log('runtime-config: 19 checks passed')

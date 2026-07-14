@@ -1,7 +1,7 @@
 import type { SerendipityVoiceRequest } from '../voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from '../voice-response.js'
 
-function displayCharacter(slug?: string): string {
+export function displayCharacter(slug?: string): string {
   if (!slug) return 'a character'
   return slug
     .split('-')

@@ -21,13 +21,14 @@
 import type { RuntimeConfig, ArtSubmitMode } from './runtime-config.js'
 import type { SerendipityCommand } from './commands.js'
 import type { VoiceIdentity } from './identity.js'
+import { krAuthHeaders } from './kind-robots-headers.js'
 
 export type FetchLike = (
   url: string,
   init: {
     method: string
     headers: Record<string, string>
-    body: string
+    body?: string
     signal?: AbortSignal
   },
 ) => Promise<{
@@ -59,16 +60,6 @@ function sizeToWH(size?: string): { width?: number; height?: number } {
   const match = /^(\d{2,4})\s*x\s*(\d{2,4})$/i.exec(size.trim())
   if (!match) return {}
   return { width: Number(match[1]), height: Number(match[2]) }
-}
-
-function authHeaders(token: string): Record<string, string> {
-  return {
-    'content-type': 'application/json',
-    'X-KR-API-Token': token,
-    'x-admin-token': token,
-    'x-api-key': token,
-    authorization: `Bearer ${token}`,
-  }
 }
 
 function record(data: unknown): Record<string, unknown> | undefined {
@@ -113,7 +104,7 @@ export async function submitArtGeneration(
   if (!doFetch) return { ok: false, mode, message: 'No fetch implementation available.' }
 
   const base = config.kindRobotsBaseUrl.replace(/\/+$/, '')
-  const headers = authHeaders(config.krServiceToken)
+  const headers = krAuthHeaders(config.krServiceToken)
   const { width, height } = sizeToWH(command.size)
 
   try {

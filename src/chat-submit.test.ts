@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+
+import { submitChatRequest } from './chat-submit.js'
+import { loadRuntimeConfig } from './runtime-config.js'
+import { parseSerendipityVoiceRequest } from './voice-router.js'
+import type { FetchLike } from './art-submit.js'
+
+function config(env: Record<string, string>) {
+  return loadRuntimeConfig({
+    SERENDIPITY_ENABLE_CHAT: 'true',
+    SERENDIPITY_KR_SERVICE_TOKEN: 'svc-token',
+    SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test/',
+    ...env,
+  })
+}
+
+const chatRequest = parseSerendipityVoiceRequest('Serendipity: why is the relay cranky')
+assert.equal(chatRequest.domain, 'chat')
+
+const characterRequest = parseSerendipityVoiceRequest(
+  'Serendipity: have Professor Sparklebiscuit explain this as a dungeon quest',
+)
+assert.equal(characterRequest.domain, 'character')
+assert.equal(characterRequest.characterSlug, 'professor-sparklebiscuit')
+
+// Disabled chat never submits.
+const disabled = await submitChatRequest(
+  loadRuntimeConfig({ SERENDIPITY_KR_SERVICE_TOKEN: 'svc-token' }),
+  chatRequest,
+  async () => {
+    throw new Error('should not fetch')
+  },
+)
+assert.equal(disabled.ok, false)
+assert.match(disabled.message, /disabled/i)
+
+// No token never submits.
+const noToken = await submitChatRequest(loadRuntimeConfig({ SERENDIPITY_ENABLE_CHAT: 'true' }), chatRequest, async () => {
+  throw new Error('should not fetch')
+})
+assert.equal(noToken.ok, false)
+assert.match(noToken.message, /token/i)
+
+// A plain chat request posts a default AMI system prompt, no bot lookup.
+let chatUrl = ''
+let chatBody: Record<string, unknown> = {}
+let chatHeaders: Record<string, string> = {}
+const chatFetch: FetchLike = async (url, init) => {
+  chatUrl = url
+  chatBody = JSON.parse(init.body ?? '')
+  chatHeaders = init.headers
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ success: true, data: { content: 'The relay just needs a snack.' } }),
+  }
+}
+const chatOutcome = await submitChatRequest(config({}), chatRequest, chatFetch)
+assert.equal(chatOutcome.ok, true)
+assert.equal(chatOutcome.message, 'The relay just needs a snack.')
+assert.equal(chatUrl, 'https://kr.test/api/botcafe/chat')
+assert.equal(chatHeaders['X-KR-API-Token'], 'svc-token')
+const chatMessages = chatBody.messages as Array<{ role: string; content: string }>
+assert.equal(chatMessages[0]?.role, 'system')
+assert.match(chatMessages[0]?.content ?? '', /You are AMI/)
+assert.equal(chatMessages[1]?.content, 'why is the relay cranky')
+
+// A character request looks up the bot by slug and uses its prompt.
+let lookupUrl = ''
+let postedMessages: Array<{ role: string; content: string }> = []
+let calls = 0
+const characterFetch: FetchLike = async (url, init) => {
+  calls += 1
+  if (init.method === 'GET') {
+    lookupUrl = url
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        success: true,
+        data: [{ id: 1, name: 'Professor Sparklebiscuit', slug: 'professor-sparklebiscuit', prompt: 'You are a whimsical dungeon master.' }],
+      }),
+    }
+  }
+  postedMessages = JSON.parse(init.body ?? '').messages
+  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'Roll for initiative!' } }) }
+}
+const characterOutcome = await submitChatRequest(config({}), characterRequest, characterFetch)
+assert.equal(characterOutcome.ok, true)
+assert.equal(characterOutcome.characterName, 'Professor Sparklebiscuit')
+assert.equal(characterOutcome.message, 'Roll for initiative!')
+assert.equal(calls, 2)
+assert.match(lookupUrl, /\/api\/bots\?pageSize=200$/)
+assert.match(postedMessages[0]?.content ?? '', /whimsical dungeon master/)
+
+// An unmatched character slug falls back to a generic named persona.
+const unmatchedFetch: FetchLike = async (url, init) => {
+  if (init.method === 'GET') {
+    return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) }
+  }
+  postedMessages = JSON.parse(init.body ?? '').messages
+  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'Hello, adventurer.' } }) }
+}
+const unmatched = await submitChatRequest(config({}), characterRequest, unmatchedFetch)
+assert.equal(unmatched.ok, true)
+assert.equal(unmatched.characterName, undefined)
+assert.match(postedMessages[0]?.content ?? '', /You are Professor Sparklebiscuit/)
+
+// A non-OK response surfaces the server message.
+const failFetch: FetchLike = async () => ({
+  ok: false,
+  status: 402,
+  json: async () => ({ message: 'Not enough mana' }),
+})
+const failed = await submitChatRequest(config({}), chatRequest, failFetch)
+assert.equal(failed.ok, false)
+assert.match(failed.message, /Not enough mana/)
+
+// Empty content is treated as a failure, not a silent empty reply.
+const emptyFetch: FetchLike = async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ success: true, data: { content: '   ' } }),
+})
+const empty = await submitChatRequest(config({}), chatRequest, emptyFetch)
+assert.equal(empty.ok, false)
+assert.match(empty.message, /no content/i)
+
+console.log('chat-submit: 20 checks passed')

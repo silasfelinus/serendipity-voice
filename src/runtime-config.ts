@@ -18,6 +18,7 @@ export type PersonMapping = {
 export type RuntimeConfig = {
   mode: RuntimeMode
   enableArt: boolean
+  enableChat: boolean
   enableMusic: boolean
   kindRobotsBaseUrl: string
   conductorRepo: string
@@ -111,6 +112,7 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
   const config: RuntimeConfig = {
     mode: parseMode(env.SERENDIPITY_RUNTIME_MODE),
     enableArt: parseBoolean(env.SERENDIPITY_ENABLE_ART, false),
+    enableChat: parseBoolean(env.SERENDIPITY_ENABLE_CHAT, false),
     enableMusic: parseBoolean(env.SERENDIPITY_ENABLE_MUSIC, false),
     kindRobotsBaseUrl: env.SERENDIPITY_KIND_ROBOTS_BASE_URL?.trim() || 'http://localhost:3000',
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
