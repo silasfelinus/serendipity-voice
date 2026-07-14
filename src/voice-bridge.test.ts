@@ -97,7 +97,7 @@ const personalizedConfig = loadRuntimeConfig({
 })
 let personalizedBody: unknown = null
 const personalizedFetch: FetchLike = async (_url, init) => {
-  personalizedBody = JSON.parse(init.body)
+  personalizedBody = JSON.parse(init.body ?? '')
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 88 } }) }
 }
 const personalized = await runAlexaEvent(
@@ -142,4 +142,31 @@ assert.ok(
 
 resetBus()
 
-console.log('voice-bridge: 21 checks passed')
+// With chat disabled, a chat request stays a stub reply (no real submission).
+const chatStub = await runVoiceRequest('Serendipity: why is the relay cranky', new Date(), baseConfig)
+assert.equal(chatStub.adapter, 'chat')
+assert.match(chatStub.spokenText, /stub mode/i)
+
+// With chat enabled + a token, the bridge submits and speaks the real reply.
+resetBus()
+const chatConfig = loadRuntimeConfig({
+  SERENDIPITY_ENABLE_CHAT: 'true',
+  SERENDIPITY_KR_SERVICE_TOKEN: 'test-token',
+  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
+})
+const chatFetch: FetchLike = async (_url, init) => {
+  assert.equal(init.headers['x-admin-token'], 'test-token')
+  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'The relay just needs a snack.' } }) }
+}
+const chatReal = await runVoiceRequest(
+  'Serendipity: why is the relay cranky',
+  new Date(),
+  chatConfig,
+  chatFetch,
+)
+assert.equal(chatReal.spokenText, 'The relay just needs a snack.')
+assert.match(messagesSince(0).messages[0]?.text ?? '', /relay just needs a snack/)
+
+resetBus()
+
+console.log('voice-bridge: 25 checks passed')

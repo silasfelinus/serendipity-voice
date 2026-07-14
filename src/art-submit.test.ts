@@ -51,7 +51,7 @@ let condBody: Record<string, unknown> = {}
 let condHeaders: Record<string, string> = {}
 const condFetch: FetchLike = async (url, init) => {
   condUrl = url
-  condBody = JSON.parse(init.body)
+  condBody = JSON.parse(init.body ?? '')
   condHeaders = init.headers
   return { ok: true, status: 201, json: async () => ({ success: true, message: 'Art request added to Conductor.' }) }
 }
@@ -79,7 +79,7 @@ let seenUrl = ''
 let seenBody: unknown = null
 const queueFetch: FetchLike = async (url, init) => {
   seenUrl = url
-  seenBody = JSON.parse(init.body)
+  seenBody = JSON.parse(init.body ?? '')
   assert.equal(init.headers['x-admin-token'], 'svc-token')
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 42 } }) }
 }
@@ -100,7 +100,7 @@ let genUrl = ''
 let genBody: Record<string, unknown> = {}
 const genFetch: FetchLike = async (url, init) => {
   genUrl = url
-  genBody = JSON.parse(init.body)
+  genBody = JSON.parse(init.body ?? '')
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 9 } }) }
 }
 const generated = await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'generate' }), command, genFetch)
@@ -113,7 +113,7 @@ assert.equal(genBody.promptString, 'a fox')
 // A resolved voice identity attaches its Kind Robots userId to the payload.
 let ownedQueueBody: unknown = null
 const ownedQueueFetch: FetchLike = async (url, init) => {
-  ownedQueueBody = JSON.parse(init.body)
+  ownedQueueBody = JSON.parse(init.body ?? '')
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 51 } }) }
 }
 await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }), command, ownedQueueFetch, {
@@ -126,7 +126,7 @@ assert.equal((ownedQueueBody as { payload: Record<string, unknown> }).payload.us
 
 let ownedCondBody: Record<string, unknown> = {}
 const ownedCondFetch: FetchLike = async (url, init) => {
-  ownedCondBody = JSON.parse(init.body)
+  ownedCondBody = JSON.parse(init.body ?? '')
   return { ok: true, status: 201, json: async () => ({ success: true }) }
 }
 await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'conductor' }), command, ownedCondFetch, {
@@ -138,7 +138,7 @@ assert.equal(ownedCondBody.userId, 7)
 // With no identity, no userId is added (unchanged behavior).
 let anonBody: unknown = null
 const anonFetch: FetchLike = async (url, init) => {
-  anonBody = JSON.parse(init.body)
+  anonBody = JSON.parse(init.body ?? '')
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 1 } }) }
 }
 await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }), command, anonFetch)
