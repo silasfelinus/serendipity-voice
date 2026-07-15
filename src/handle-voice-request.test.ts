@@ -69,6 +69,8 @@ assert.equal(music.adapter, 'music')
 assert.equal(music.request.domain, 'music')
 assert.equal(music.request.musicTarget, 'rainy day coding playlist')
 assert.equal(music.requiresConfirmation, true)
+assert.match(music.spokenText, /music target rainy day coding playlist/)
+assert.match(music.transcriptText, /feature-flag-disabled/)
 assert.match(music.transcriptText, /No files were read, changed, or played/)
 
 const unknown = handleVoiceRequest('Serendipity: waffles')
