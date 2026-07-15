@@ -134,6 +134,25 @@ curl -s -X POST http://localhost:4173/api/alexa -H content-type:application/json
   --data '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"generate me an image of a fox"}}}}}'
 ```
 
+## Local music search
+
+By default a music request ("Serendipity, play the rainy day coding playlist")
+is recognized but stays disabled. When explicitly enabled, the adapter
+searches a configured local library root by file name and reports what it
+found — it never launches a player or changes any file.
+
+```bash
+SERENDIPITY_ENABLE_MUSIC=true
+SERENDIPITY_MUSIC_LIBRARY_ROOT=/path/to/your/music
+```
+
+- Searches audio file names only (`.mp3`, `.flac`, `.m4a`, `.aac`, `.ogg`,
+  `.opus`, `.wav`) under the configured root; never prints absolute paths.
+- One match → reports a local playback plan (no player launched yet).
+- Several matches → asks which one to play.
+- No match, no root configured, or the flag is off → says so and changes
+  nothing.
+
 ## Alexa request verification
 
 Before `POST /api/alexa` is publicly reachable, enable Amazon signature
@@ -209,7 +228,7 @@ Start local-first. Do not wire real external exposure, publishing, billing, or p
 | `dream` | stubbed | Starts a local story-thread response; does not write Dreams. |
 | `project` | stubbed | Reads local PROJECT Dream snapshots or drafts project-work text; does not edit roadmap YAML. |
 | `art` | draft-only | Captures prompt and asks for style, size, and gallery; relays the draft to the view for review; does not generate or publish images. |
-| `music` | disabled scaffold | Recognizes target but does not read, change, or play files. |
+| `music` | search prototype | Behind `SERENDIPITY_ENABLE_MUSIC`, searches a configured local library root for a matching audio file and reports the plan; never launches a player or mutates the library. See "Local music search" below. |
 | `control` | live (local relay) | Relays reversible front-end commands to the Kind Robots Serendipity view: screen animations (on/off/toggle/clear/surprise) and daisyUI theme switches. Client-side visual changes only; writes no data. |
 
 ## Commands

@@ -1,26 +1,177 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+import { loadRuntimeConfig, type RuntimeConfig } from '../runtime-config.js'
 import type { SerendipityVoiceRequest } from '../voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from '../voice-response.js'
 
+const audioExtensions = new Set(['.mp3', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.wav'])
+const maxMatches = 6
+const maxFilesScanned = 5000
+
 export type MusicMatch = {
-  target: string
-  status: 'feature-flag-disabled'
+  title: string
+  relativePath: string
+  extension: string
 }
 
-export function resolveMusicTarget(request: SerendipityVoiceRequest): MusicMatch {
-  return {
-    target: request.musicTarget ?? request.userIntent,
-    status: 'feature-flag-disabled',
+export type MusicResolution =
+  | {
+      status: 'feature-flag-disabled'
+      target: string
+    }
+  | {
+      status: 'missing-library-root'
+      target: string
+    }
+  | {
+      status: 'no-match'
+      target: string
+      rootLabel: string
+    }
+  | {
+      status: 'single-match'
+      target: string
+      rootLabel: string
+      match: MusicMatch
+    }
+  | {
+      status: 'multiple-matches'
+      target: string
+      rootLabel: string
+      matches: MusicMatch[]
+    }
+
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
+function isAudioFile(filePath: string): boolean {
+  return audioExtensions.has(path.extname(filePath).toLowerCase())
+}
+
+function toMusicMatch(root: string, filePath: string): MusicMatch {
+  const relativePath = path.relative(root, filePath)
+  const extension = path.extname(filePath).toLowerCase()
+  const title = path.basename(filePath, extension).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return { title, relativePath, extension }
+}
+
+function collectMatches(root: string, target: string): MusicMatch[] {
+  const normalizedTarget = normalizeSearchText(target)
+  const matches: MusicMatch[] = []
+  const stack = [root]
+  let filesScanned = 0
+
+  while (stack.length > 0 && matches.length < maxMatches && filesScanned < maxFilesScanned) {
+    const current = stack.pop()
+    if (!current) continue
+
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      continue
+    }
+
+    for (const entry of entries) {
+      const entryPath = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(entryPath)
+        continue
+      }
+
+      if (!entry.isFile() || !isAudioFile(entryPath)) continue
+      filesScanned += 1
+
+      const match = toMusicMatch(root, entryPath)
+      const haystack = normalizeSearchText(`${match.title} ${match.relativePath}`)
+      if (haystack.includes(normalizedTarget)) matches.push(match)
+      if (matches.length >= maxMatches || filesScanned >= maxFilesScanned) break
+    }
   }
+
+  return matches
+}
+
+function getRootLabel(root: string): string {
+  return path.basename(root) || 'configured music library'
+}
+
+export function resolveMusicTarget(request: SerendipityVoiceRequest, config: RuntimeConfig = loadRuntimeConfig()): MusicResolution {
+  const target = request.musicTarget ?? request.userIntent
+
+  if (!config.enableMusic) {
+    return { target, status: 'feature-flag-disabled' }
+  }
+
+  if (!config.musicLibraryRoot) {
+    return { target, status: 'missing-library-root' }
+  }
+
+  const root = path.resolve(config.musicLibraryRoot)
+  const rootLabel = getRootLabel(root)
+
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    return { target, status: 'missing-library-root' }
+  }
+
+  const matches = collectMatches(root, target)
+  const [firstMatch] = matches
+  if (!firstMatch) return { target, rootLabel, status: 'no-match' }
+  if (matches.length === 1) return { target, rootLabel, status: 'single-match', match: firstMatch }
+  return { target, rootLabel, status: 'multiple-matches', matches }
 }
 
 export function handleMusicRequest(request: SerendipityVoiceRequest): VoiceResponse {
-  const match = resolveMusicTarget(request)
+  const resolution = resolveMusicTarget(request)
+
+  if (resolution.status === 'feature-flag-disabled') {
+    return makeVoiceResponse({
+      request,
+      adapter: 'music',
+      spokenText: `I recognized the music target ${resolution.target}, but local playback is disabled until you turn on the music feature flag.`,
+      transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nNo files were read, changed, or played.`,
+      requiresConfirmation: true,
+    })
+  }
+
+  if (resolution.status === 'missing-library-root') {
+    return makeVoiceResponse({
+      request,
+      adapter: 'music',
+      spokenText: 'Music is enabled, but I need a configured local music library root first.',
+      transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nSet SERENDIPITY_MUSIC_LIBRARY_ROOT to an approved local library root.`,
+      requiresConfirmation: true,
+    })
+  }
+
+  if (resolution.status === 'no-match') {
+    return makeVoiceResponse({
+      request,
+      adapter: 'music',
+      spokenText: `I could not find ${resolution.target} in the configured ${resolution.rootLabel} library.`,
+      transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nLibrary: ${resolution.rootLabel}`,
+      requiresConfirmation: true,
+    })
+  }
+
+  if (resolution.status === 'multiple-matches') {
+    const choices = resolution.matches.map((match) => match.title).join(', ')
+    return makeVoiceResponse({
+      request,
+      adapter: 'music',
+      spokenText: `I found more than one match: ${choices}. Which one should I play?`,
+      transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nChoices:\n${resolution.matches.map((match) => `- ${match.title}`).join('\n')}`,
+      requiresConfirmation: true,
+    })
+  }
 
   return makeVoiceResponse({
     request,
     adapter: 'music',
-    spokenText: `I recognized the music target ${match.target}, but local playback is still disabled in this scaffold.`,
-    transcriptText: `Music request\nTarget: ${match.target}\nStatus: ${match.status}\nNo files were read, changed, or played.`,
+    spokenText: `I found ${resolution.match.title}. I can queue it for local playback once the player bridge is connected.`,
+    transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nLibrary: ${resolution.rootLabel}\nTrack: ${resolution.match.title}\nPlanned local path: ${resolution.match.relativePath}\nNo playback process was launched by this adapter.`,
     requiresConfirmation: true,
   })
 }
