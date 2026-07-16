@@ -8,7 +8,7 @@
 // and a service token is configured. Otherwise art stays a draft surfaced on
 // the view, and chat/character stay in stub mode.
 
-import { handleVoiceRequest } from './handle-voice-request.js'
+import { handleVoiceRequest, looksLikeProjectWorkDraft } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
 import {
   alexaEventToVoiceText,
@@ -21,6 +21,8 @@ import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
 import { resolvePersonIdentity, type VoiceIdentity } from './identity.js'
 import { submitArtGeneration, type FetchLike } from './art-submit.js'
 import { submitChatRequest } from './chat-submit.js'
+import { fetchProjectWorkStatus } from './project-work-status.js'
+import { composeProjectWorkResult } from './adapters/project-work-adapter.js'
 import type { VoiceResponse } from './voice-response.js'
 
 // Handle one request and mirror it onto the relay bus: the spoken response
@@ -76,6 +78,25 @@ export async function runVoiceRequest(
         transcriptText: `${result.transcriptText}\n\nChat submit error: ${outcome.message}`,
       }
       publishMessage('system', `Chat submit error: ${outcome.message}`, now)
+    }
+  }
+
+  if (
+    result.adapter === 'project' &&
+    result.request.projectSlug &&
+    looksLikeProjectWorkDraft(result.request.userIntent) &&
+    config.enableProjectWork
+  ) {
+    const status = await fetchProjectWorkStatus(config, result.request.projectSlug, fetchImpl)
+
+    if (status.ok) {
+      result = composeProjectWorkResult(result.request, status)
+    } else {
+      result = {
+        ...result,
+        transcriptText: `${result.transcriptText}\n\nProject status error: ${status.message}`,
+      }
+      publishMessage('system', `Project status error: ${status.message}`, now)
     }
   }
 
