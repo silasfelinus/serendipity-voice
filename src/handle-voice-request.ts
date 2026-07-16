@@ -9,7 +9,7 @@ import { handleProjectWorkRequest } from './adapters/project-work-adapter.js'
 import { parseSerendipityVoiceRequest } from './voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from './voice-response.js'
 
-function looksLikeProjectWorkDraft(userIntent: string): boolean {
+export function looksLikeProjectWorkDraft(userIntent: string): boolean {
   const lowered = userIntent.toLowerCase()
   return ['draft', 'create', 'add', 'make a task', 'todo', 'to do', 'work item'].some((term) => lowered.includes(term))
 }

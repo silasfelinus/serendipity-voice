@@ -153,6 +153,36 @@ SERENDIPITY_MUSIC_LIBRARY_ROOT=/path/to/your/music
 - No match, no root configured, or the flag is off → says so and changes
   nothing.
 
+## Real project-work status
+
+By default, "draft a task for &lt;project&gt; to ..." stays a local stub ack
+("I drafted a local project-work request... Nothing was written to
+Conductor."). When explicitly enabled, it reads real Conductor roadmap state
+and speaks it instead:
+
+```bash
+SERENDIPITY_ENABLE_PROJECT_WORK=true
+```
+
+```text
+Serendipity: draft a task for newsfeed to fix the feed sort
+→ "For newsfeed: Next ready task: Build aggregation pipeline. 1 task needs your approval."
+```
+
+- Reads `GET /api/conductor/projects` — public and unauthenticated (it reads
+  GitHub), so no `SERENDIPITY_KR_SERVICE_TOKEN` is required for this path.
+- Speaks the project's goal (`notesFromSilas`), the first task with
+  `status: ready`, and a count of tasks with `gateHuman: true` that are not
+  yet `approvedByHuman`.
+- Composes suggested `AGENT`/`HONEYDO` Todo lines (one for the next ready
+  task, one summarizing pending gates) in the transcript — these are never
+  POSTed anywhere. `POST /api/todos` requires a user JWT the relay does not
+  have (see `conductor/docs/kr-api-for-voice.md`), and no roadmap YAML is
+  ever touched from voice.
+- A plain status question ("what's next for X") is unaffected by this flag —
+  it still answers from the local PROJECT Dream snapshot in
+  `adapters/dream-adapter.ts`.
+
 ## Alexa request verification
 
 Before `POST /api/alexa` is publicly reachable, enable Amazon signature
@@ -226,7 +256,7 @@ Start local-first. Do not wire real external exposure, publishing, billing, or p
 | `chat` | stubbed | Returns a local response; no API call yet. |
 | `character` | stubbed | Resolves the parsed character slug and returns a local role response. |
 | `dream` | stubbed | Starts a local story-thread response; does not write Dreams. |
-| `project` | stubbed | Reads local PROJECT Dream snapshots or drafts project-work text; does not edit roadmap YAML. |
+| `project` | partly live | Plain readouts ("what's next for X") still use local PROJECT Dream snapshots. A work-draft request ("draft a task for X to ...") stays a local stub unless `SERENDIPITY_ENABLE_PROJECT_WORK=true`, in which case it reads the real, unauthenticated `GET /api/conductor/projects` and speaks the goal, next ready task, and pending human gates, plus composes suggested AGENT/HONEYDO Todo lines — never posts to `/api/todos` or edits roadmap YAML. See "Real project-work status" below. |
 | `art` | draft-only | Captures prompt and asks for style, size, and gallery; relays the draft to the view for review; does not generate or publish images. |
 | `music` | search prototype | Behind `SERENDIPITY_ENABLE_MUSIC`, searches a configured local library root for a matching audio file and reports the plan; never launches a player or mutates the library. See "Local music search" below. |
 | `control` | live (local relay) | Relays reversible front-end commands to the Kind Robots Serendipity view: screen animations (on/off/toggle/clear/surprise) and daisyUI theme switches. Client-side visual changes only; writes no data. |

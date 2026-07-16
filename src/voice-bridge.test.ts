@@ -169,4 +169,68 @@ assert.match(messagesSince(0).messages[0]?.text ?? '', /relay just needs a snack
 
 resetBus()
 
-console.log('voice-bridge: 25 checks passed')
+// With project-work status disabled, a project-work draft stays the local stub.
+const projectStub = await runVoiceRequest(
+  'Serendipity: draft a task for newsfeed to add feed retry logic',
+  new Date(),
+  baseConfig,
+)
+assert.equal(projectStub.adapter, 'project')
+assert.match(projectStub.spokenText, /drafted a local project-work request/)
+
+// A plain project-status question (not a draft request) never fetches, even when enabled.
+resetBus()
+const projectWorkConfig = loadRuntimeConfig({
+  SERENDIPITY_ENABLE_PROJECT_WORK: 'true',
+  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
+})
+const readoutFetch: FetchLike = async () => {
+  throw new Error('should not fetch for a plain readout')
+}
+const readout = await runVoiceRequest(
+  'Serendipity: what is next for Alexa Integration',
+  new Date(),
+  projectWorkConfig,
+  readoutFetch,
+)
+assert.equal(readout.adapter, 'project')
+assert.match(readout.transcriptText, /Conductor roadmap.yaml remains authoritative/)
+
+// With project-work enabled, a draft request fetches real Conductor state and
+// speaks the next ready task plus any pending human gates.
+resetBus()
+const projectFetch: FetchLike = async (url) => {
+  assert.equal(url, 'https://kr.test/api/conductor/projects')
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      projects: [
+        {
+          slug: 'newsfeed',
+          notesFromSilas: 'Aggregate the RSS feeds Silas already reads into one browsable stream.',
+          tasks: [
+            { id: 't-005', title: 'Build aggregation pipeline', status: 'ready', gateHuman: false, approvedByHuman: false },
+            { id: 't-013', title: 'Batch-verify feed sources', status: 'ready', gateHuman: true, approvedByHuman: false },
+          ],
+        },
+      ],
+    }),
+  }
+}
+const projectDraft = await runVoiceRequest(
+  'Serendipity: draft a task for newsfeed to add feed retry logic',
+  new Date(),
+  projectWorkConfig,
+  projectFetch,
+)
+assert.equal(projectDraft.adapter, 'project')
+assert.equal(projectDraft.requiresConfirmation, true)
+assert.match(projectDraft.spokenText, /Next ready task: Build aggregation pipeline/)
+assert.match(projectDraft.spokenText, /1 task needs your approval/)
+assert.match(projectDraft.transcriptText, /Drafted Todos \(not posted\)/)
+assert.match(projectDraft.transcriptText, /No roadmap YAML was changed. No Todo was posted/)
+
+resetBus()
+
+console.log('voice-bridge: 30 checks passed')

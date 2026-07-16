@@ -9,6 +9,7 @@ import './alexa/verify-request.test.js'
 import './relay-bus.test.js'
 import './art-submit.test.js'
 import './chat-submit.test.js'
+import './project-work-status.test.js'
 import './voice-bridge.test.js'
 
 console.log('all tests imported successfully')
