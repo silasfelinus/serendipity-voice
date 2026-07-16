@@ -163,7 +163,7 @@ export type ParsedControl = {
 }
 
 const themePatterns = [
-  /\b(?:set|change|switch|make it|use) (?:the )?theme (?:to |as )?(?<theme>[a-z0-9][a-z0-9 _-]*)$/i,
+  /\b(?:set|change|switch|make it|use) (?:the )?theme(?: (?:to |as )?(?<theme>[a-z0-9][a-z0-9 _-]*))?$/i,
   /\b(?:set|change|switch) (?:the theme )?to (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
   /\buse (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
   /\btheme (?<theme>[a-z0-9][a-z0-9 _-]*)$/i,
@@ -171,14 +171,23 @@ const themePatterns = [
 
 function parseTheme(lowered: string): ParsedControl | undefined {
   if (!lowered.includes('theme')) return undefined
+  // Require an actual match against one of the theme-setting phrasings below,
+  // not just the bare substring "theme" — otherwise phrases like "play the
+  // fireflies theme" wrongly claim the control/theme domain instead of
+  // falling through to music/chat/etc.
+  let matchedThemePhrasing = false
   for (const pattern of themePatterns) {
     const match = pattern.exec(lowered)
-    const rawTheme = match?.groups?.theme?.trim()
+    if (!match) continue
+    matchedThemePhrasing = true
+    const rawTheme = match.groups?.theme?.trim()
     const theme = slugify(rawTheme)
     if (theme) return { target: 'theme', action: 'set', theme }
   }
-  // Mentioned "theme" but we could not extract a name — still claim the domain
-  // so the router can ask which theme, instead of falling through to chat.
+  if (!matchedThemePhrasing) return undefined
+  // Matched a theme-setting phrasing but could not extract a name — still
+  // claim the domain so the router can ask which theme, instead of falling
+  // through to chat.
   return { target: 'theme', action: 'set' }
 }
 

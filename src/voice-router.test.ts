@@ -163,6 +163,14 @@ check('Serendipity: change the theme', {
   requiresConfirmation: true,
 })
 
+// A "play X theme"-style music request must not be swallowed by the
+// control/theme domain just because it contains the word "theme".
+check('Serendipity: play the fireflies theme', {
+  domain: 'music',
+  musicTarget: 'the fireflies theme',
+  requiresConfirmation: false,
+})
+
 // Surprise-me picks a random animation on the front end.
 check('Serendipity: surprise me', {
   domain: 'control',
