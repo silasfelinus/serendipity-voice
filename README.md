@@ -134,6 +134,38 @@ curl -s -X POST http://localhost:4173/api/alexa -H content-type:application/json
   --data '{"request":{"type":"IntentRequest","intent":{"name":"SerendipityRequestIntent","slots":{"request":{"name":"request","value":"generate me an image of a fox"}}}}}'
 ```
 
+## Real chat + character generation
+
+By default a chat or character request ("Serendipity, ask AMI why my relay is
+cranky") gets a local stub reply. When explicitly enabled, the request is
+submitted to Kind Robots' bot-cafe text-completion endpoint and the real reply
+is spoken instead.
+
+```bash
+SERENDIPITY_ENABLE_CHAT=true
+SERENDIPITY_KR_SERVICE_TOKEN=<the KR admin token: KR_API_TOKEN / BETA_ADMIN_TOKEN>
+SERENDIPITY_KIND_ROBOTS_BASE_URL=https://<your kind robots host>
+```
+
+- Uses the same `SERENDIPITY_KR_SERVICE_TOKEN` as art, POSTing to
+  `POST /api/botcafe/chat`.
+- A character request (`Serendipity, ask <character> ...`) looks up the named
+  Bot by slug/name (`GET /api/bots`) and uses its `prompt` field as the system
+  prompt, so the reply stays in that character's voice; an unmatched or
+  missing name falls back to a generic AMI assistant persona.
+- A plain chat request uses a fixed AMI system prompt.
+- With chat disabled or no token configured, both `chat` and `character`
+  requests stay local stub replies (`adapters/chat-adapter.ts`,
+  `adapters/character-adapter.ts`).
+
+Try it locally without a device:
+
+```bash
+SERENDIPITY_ENABLE_CHAT=true SERENDIPITY_KR_SERVICE_TOKEN=... \
+SERENDIPITY_KIND_ROBOTS_BASE_URL=http://localhost:3000 npm run dev:web
+npm run handle -- "Serendipity: ask AMI why my relay is cranky"
+```
+
 ## Local music search
 
 By default a music request ("Serendipity, play the rainy day coding playlist")
@@ -253,8 +285,8 @@ Start local-first. Do not wire real external exposure, publishing, billing, or p
 
 | Adapter | Status | Notes |
 | --- | --- | --- |
-| `chat` | stubbed | Returns a local response; no API call yet. |
-| `character` | stubbed | Resolves the parsed character slug and returns a local role response. |
+| `chat` | live (flagged) | Returns a local stub reply unless `SERENDIPITY_ENABLE_CHAT=true` and a service token are configured, in which case it submits to Kind Robots' `POST /api/botcafe/chat` and speaks the real reply. See "Real chat + character generation" below. |
+| `character` | live (flagged) | Resolves the parsed character slug to a local role response by default; behind the same `SERENDIPITY_ENABLE_CHAT` flag, looks up the named Bot (`GET /api/bots`) and uses its `prompt` field as the system prompt so the real reply stays in character. See "Real chat + character generation" below. |
 | `dream` | stubbed | Starts a local story-thread response; does not write Dreams. |
 | `project` | partly live | Plain readouts ("what's next for X") still use local PROJECT Dream snapshots. A work-draft request ("draft a task for X to ...") stays a local stub unless `SERENDIPITY_ENABLE_PROJECT_WORK=true`, in which case it reads the real, unauthenticated `GET /api/conductor/projects` and speaks the goal, next ready task, and pending human gates, plus composes suggested AGENT/HONEYDO Todo lines — never posts to `/api/todos` or edits roadmap YAML. See "Real project-work status" below. |
 | `art` | draft-only | Captures prompt and asks for style, size, and gallery; relays the draft to the view for review; does not generate or publish images. |
