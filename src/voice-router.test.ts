@@ -44,6 +44,14 @@ check('Serendipity: start a cozy mystery story in the redwood library', {
   requiresConfirmation: false,
 })
 
+// rollout-safety-checklist.md's own canonical sample line omits "story" --
+// t-017 (alexa-integration): dreamPatterns[0] must still route this to dream.
+check('Serendipity: start a cozy mystery in the redwood library', {
+  domain: 'dream',
+  dreamSlug: 'cozy-mystery-the-redwood-library',
+  requiresConfirmation: false,
+})
+
 check('Serendipity: draft a task for Alexa Integration to add account linking notes', {
   domain: 'project',
   projectSlug: 'alexa-integration',
@@ -180,4 +188,20 @@ check('Serendipity: surprise me', {
   requiresConfirmation: false,
 })
 
-console.log('voice-router: 23 checks passed')
+// t-018 (alexa-integration): rollout-safety-checklist.md's Blocked-mode table
+// (§3) names "deploy" and "change DNS" alongside approve/merge/publish/etc. --
+// blockedActions must name the specific blocked action, not fall through to
+// the generic router clarification.
+check('Serendipity: deploy the relay', {
+  domain: 'unknown',
+  requiresConfirmation: true,
+  blockedReason: 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.',
+})
+
+check('Serendipity: change DNS', {
+  domain: 'unknown',
+  requiresConfirmation: true,
+  blockedReason: 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.',
+})
+
+console.log('voice-router: 27 checks passed')
