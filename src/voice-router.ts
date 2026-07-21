@@ -45,6 +45,9 @@ const blockedActions = [
   'rename',
   'force push',
   'force-push',
+  'deploy',
+  'expose',
+  'dns',
 ]
 
 const safeReads = [
@@ -68,7 +71,7 @@ const characterPatterns = [
 ]
 
 const dreamPatterns = [
-  /\bstart (?:a |an )?(?<genre>[a-z0-9][a-z0-9 _-]*) story in (?<location>[a-z0-9][a-z0-9 _-]*)\b/i,
+  /\bstart (?:a |an )?(?<genre>[a-z0-9][a-z0-9 _-]*?)(?: story)? in (?<location>[a-z0-9][a-z0-9 _-]*)\b/i,
   /\bcontinue (?:the )?(?<dream>[a-z0-9][a-z0-9 _-]*) dream\b/i,
   /\btell (?:me )?(?:a |an )?(?<genre>[a-z0-9][a-z0-9 _-]*) story\b/i,
 ]
