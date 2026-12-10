@@ -22,6 +22,10 @@ internal sealed class MainForm : Form
     private readonly Button connect = new() { Text = "Check connection", AutoSize = true };
     private readonly Button send = new() { Text = "Send reviewed command", AutoSize = true };
     private readonly Button discard = new() { Text = "Discard pending retry", AutoSize = true };
+    private readonly Button wake = new() { Text = "Listen for Serendipity", AutoSize = true };
+    private readonly CheckBox routeWake = new() { Text = "Automatically route recognized wake commands", AutoSize = true };
+    private readonly System.Windows.Forms.Timer wakeNoticeTimer = new() { Interval = 6000 };
+    private WakeListener? listener;
     private MicrophoneCapture? capture;
     private bool armed, muted, transcribing, sending, exiting;
     private int generation;
@@ -46,9 +50,9 @@ internal sealed class MainForm : Form
         layout.Controls.Add(new Label { Text = "Private Windows microphone • 127.0.0.1:4173 • no cloud listener", AutoSize = true }, 0, 1);
         layout.Controls.Add(Row(new Label { Text = "Local client credential:", AutoSize = true }, connect, connection), 0, 2);
         layout.Controls.Add(token, 0, 3);
-        layout.Controls.Add(Row(refresh, arm, mute, push, record), 0, 4);
+        layout.Controls.Add(Row(refresh, arm, mute, push, record, wake), 0, 4);
         layout.Controls.Add(devices, 0, 5);
-        layout.Controls.Add(micState, 0, 6);
+        layout.Controls.Add(Row(micState, routeWake), 0, 6);
         layout.Controls.Add(command, 0, 7);
         layout.Controls.Add(Row(send, discard), 0, 8);
         layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 9);
@@ -75,6 +79,13 @@ internal sealed class MainForm : Form
         push.KeyUp += (_, e) => { if (e.KeyCode == Keys.Space) { e.SuppressKeyPress = true; StopCapture(false); } };
         record.Click += (_, _) => { if (capture is null) BeginCapture(); else StopCapture(false); };
         recordingTimer.Tick += (_, _) => StopCapture(false);
+        wake.Click += (_, _) => { if (listener is not null) CancelCapture(); else BeginWake(); };
+        wakeNoticeTimer.Tick += (_, _) =>
+        {
+            wakeNoticeTimer.Stop();
+            if (listener is not null && !muted && armed)
+                micState.Text = "Listening locally for Serendipity.";
+        };
         Deactivate += (_, _) => { if (capture is not null) CancelCapture(); };
         connect.Click += async (_, _) => await CheckConnection();
         send.Click += async (_, _) => await Send();
@@ -113,25 +124,29 @@ internal sealed class MainForm : Form
     private void UpdateControls()
     {
         bool recording = capture is not null;
-        bool available = armed && !muted && !transcribing && devices.SelectedItem is MicrophoneDevice;
+        bool listening = listener is not null;
+        bool available = armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
+        wake.Text = listening ? "Stop wake listening" : "Listen for Serendipity";
+        wake.Enabled = listening || (available && !recording);
+        routeWake.Enabled = !listening && !recording && !transcribing && !sending;
         arm.Text = armed ? "Stop microphone" : "Start microphone";
         mute.Text = muted ? "Unmute" : "Mute";
         push.Enabled = available;
         record.Enabled = available || recording;
         record.Text = recording ? "Stop recording" : "Start recording";
-        devices.Enabled = !recording && !transcribing;
+        devices.Enabled = !listening && !recording && !transcribing;
         refresh.Enabled = devices.Enabled;
-        send.Enabled = !sending && !recording && !transcribing;
-        connect.Enabled = !sending;
+        send.Enabled = !sending && !recording && !transcribing && !listening;
+        connect.Enabled = !sending && !listening;
         discard.Enabled = !sending && pending is not null;
-        token.Enabled = !sending && pending is null;
-        command.ReadOnly = sending || pending is not null;
-        tray.Text = recording ? "Serendipity - RECORDING" : muted ? "Serendipity - muted" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
+        token.Enabled = !sending && pending is null && !listening;
+        command.ReadOnly = sending || pending is not null || listening;
+        tray.Text = muted ? "Serendipity - muted" : listening ? "Serendipity - LOCAL WAKE LISTENING" : recording ? "Serendipity - RECORDING" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
     }
 
     private void BeginCapture()
     {
-        if (!armed || muted || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        if (!armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         try
         {
             capture = new MicrophoneCapture(device.Index);
@@ -152,6 +167,8 @@ internal sealed class MainForm : Form
     private void CancelCapture()
     {
         generation++;
+        wakeNoticeTimer.Stop();
+        listener?.Stop();
         StopCapture(true);
         micState.Text = muted ? "Muted" : armed ? "Capture canceled" : "Microphone stopped";
     }
@@ -198,6 +215,70 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void BeginWake()
+    {
+        if (!armed || muted || listener is not null || capture is not null || transcribing || sending ||
+            pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        bool autoRoute = routeWake.Checked;
+        if (autoRoute && (token.Text.Length < 32 || token.Text.Any(char.IsWhiteSpace)))
+        {
+            micState.Text = "Enter the local credential before enabling automatic routing.";
+            return;
+        }
+        try
+        {
+            int listeningGeneration = ++generation;
+            var progress = new Progress<string>(message =>
+            {
+                if (exiting || listeningGeneration != generation || listener is null) return;
+                micState.Text = message;
+                wakeNoticeTimer.Stop();
+                if (message.StartsWith("Wake heard", StringComparison.Ordinal)) wakeNoticeTimer.Start();
+            });
+            listener = new WakeListener(device.Index, progress);
+            micState.Text = "Listening locally for Serendipity. Stop or mute at any time.";
+            UpdateControls();
+            _ = ObserveWake(listener, listeningGeneration, autoRoute);
+        }
+        catch
+        {
+            micState.Text = "Wake listening unavailable. Check microphone permissions or use typed input.";
+            UpdateControls();
+        }
+    }
+
+    private async Task ObserveWake(WakeListener active, int listeningGeneration, bool autoRoute)
+    {
+        string? recognized = null;
+        bool failed = false;
+        try { recognized = await active.Completion; }
+        catch { failed = true; }
+        finally
+        {
+            listener = null;
+            if (!exiting && !IsDisposed)
+            {
+                wakeNoticeTimer.Stop();
+                UpdateControls();
+            }
+        }
+        if (exiting || IsDisposed || listeningGeneration != generation || !armed || muted) return;
+        if (failed)
+        {
+            micState.Text = "Local recognition unavailable. Check the installed Windows speech language.";
+            return;
+        }
+        if (recognized is null)
+        {
+            micState.Text = "Wake listening stopped.";
+            return;
+        }
+        command.Text = recognized;
+        micState.Text = "Wake command captured. Microphone stopped.";
+        if (autoRoute) await Send();
+        else micState.Text = "Wake command captured. Review and send.";
+    }
+
     private async Task CheckConnection()
     {
         if (sending) return;
@@ -215,7 +296,7 @@ internal sealed class MainForm : Form
 
     private async Task Send()
     {
-        if (sending || capture is not null || transcribing) return;
+        if (sending || listener is not null || capture is not null || transcribing) return;
         sending = true; UpdateControls();
         try
         {
@@ -257,6 +338,7 @@ internal sealed class MainForm : Form
         lifetime.Cancel();
         tray.Visible = false;
         tray.Dispose();
+        wakeNoticeTimer.Dispose();
         recordingTimer.Dispose();
         client.Dispose();
         lifetime.Dispose();

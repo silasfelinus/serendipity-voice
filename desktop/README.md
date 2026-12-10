@@ -5,7 +5,18 @@ and capture, with local Windows SAPI speech recognition. A microphone must be
 explicitly armed, then held or toggled to record (20 seconds maximum). Release
 to transcribe locally, review the text, and send. Closing the window, muting or
 stopping cancels capture; nothing is written to an audio file. The tray menu
-can reopen, stop the microphone or quit. No wake-word listener yet (t-016).
+can reopen, stop the microphone or quit. Wake listening is separately opt-in.
+Arm the microphone and choose Listen for Serendipity. Speak the wake word and
+a task, or pause briefly after the wake word (six-second follow-up window).
+The listener stops before presenting the recognized command; optionally select
+automatic routing before starting to send it immediately through the authenticated
+local runtime. The server remains authoritative for drafts and confirmations.
+Mute, stop or close cancels wake capture and invalidates pending recognition.
+CPU-only installed Windows SAPI is used; bounded PCM segmentation filters short
+transients and discards overlong utterances. At most one queued clip is held in
+memory, and all buffers are cleared on completion or cancellation. No wake audio
+is retained on disk or uploaded. The fixed confidence threshold is conservative;
+real recognition and microphone noise tuning remain part of Ferngrotto testing.
 Speech recognition depends on an installed Windows desktop speech language;
 unsupported microphones or missing language packs fall back to typed input.
 Recognition quality and permissions need real interactive hardware tests.
