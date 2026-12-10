@@ -39,3 +39,10 @@ legacy direct generation or public Conductor art paths. A job receipt is not
 verified delivery. Do not automatically retry ambiguous results; check the queue.
 A trusted user confirmation workflow must be connected before the adapter is
 reachable from a desktop client (t-019). No gallery label is treated as ownership.
+
+Optional Dream context: SERENDIPITY_ENABLE_DREAM_READS=true enables exact
+public Dream lookup for `continue the <name> dream`; it excludes private,
+mature and inactive entries, uses no service credential, and returns a draft,
+not a story continuation. New stories remain drafts. Project readouts no
+longer use historical hardcoded snapshots. Music discovery honors the explicit
+runtime configuration and remains confirmation-only until playback is wired.

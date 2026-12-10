@@ -1,4 +1,5 @@
 import './load-env.js' // populate process.env from .env before any config load
+import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
 import { handleArtRequest } from './adapters/art-adapter.js'
 import { handleCharacterRequest } from './adapters/character-adapter.js'
 import { handleChatRequest } from './adapters/chat-adapter.js'
@@ -14,7 +15,7 @@ export function looksLikeProjectWorkDraft(userIntent: string): boolean {
   return ['draft', 'create', 'add', 'make a task', 'todo', 'to do', 'work item'].some((term) => lowered.includes(term))
 }
 
-export function handleVoiceRequest(rawText: string): VoiceResponse {
+export function handleVoiceRequest(rawText: string, config: RuntimeConfig = loadRuntimeConfig()): VoiceResponse {
   const request = parseSerendipityVoiceRequest(rawText)
 
   if (request.blockedReason) {
@@ -47,7 +48,7 @@ export function handleVoiceRequest(rawText: string): VoiceResponse {
     case 'dream':
       return handleDreamRequest(request)
     case 'music':
-      return handleMusicRequest(request)
+      return handleMusicRequest(request, config)
     case 'control':
       return handleControlRequest(request)
     case 'project':

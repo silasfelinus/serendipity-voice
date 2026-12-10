@@ -8,6 +8,7 @@
 // and a service token is configured. Art always stays a draft surfaced on
 // the view, and chat/character stay in stub mode.
 
+import { readDreamContext } from './adapters/dream-adapter.js'
 import { handleVoiceRequest, looksLikeProjectWorkDraft } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
 import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
@@ -29,7 +30,11 @@ export async function runVoiceRequest(
   fetchImpl?: FetchLike,
   _identity?: VoiceIdentity,
 ): Promise<VoiceResponse> {
-  let result = handleVoiceRequest(rawText)
+  let result = handleVoiceRequest(rawText, config)
+
+  if (result.adapter === 'dream' && config.enableDreamReads) {
+    result = await readDreamContext(result.request, config, fetchImpl)
+  }
 
   // Voice alone is never confirmation to submit an ArtJob.
   // The trusted confirmation path will call submitConfirmedArt separately.
