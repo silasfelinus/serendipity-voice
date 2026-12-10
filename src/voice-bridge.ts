@@ -3,16 +3,16 @@
 // Serendipity view always sees the same
 // message feed and command stream, no matter how the request arrived.
 //
-// It is also where a real art or chat/character request is actually submitted
+// It is also where a chat/character request can be submitted
 // to Kind Robots — but only when the relevant feature is explicitly enabled
-// and a service token is configured. Otherwise art stays a draft surfaced on
+// and a service token is configured. Art always stays a draft surfaced on
 // the view, and chat/character stay in stub mode.
 
 import { handleVoiceRequest, looksLikeProjectWorkDraft } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
 import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
 import type { VoiceIdentity } from './identity.js'
-import { submitArtGeneration, type FetchLike } from './art-submit.js'
+import type { FetchLike } from './art-submit.js'
 import { submitChatRequest } from './chat-submit.js'
 import { fetchProjectWorkStatus } from './project-work-status.js'
 import { composeProjectWorkResult } from './adapters/project-work-adapter.js'
@@ -27,34 +27,12 @@ export async function runVoiceRequest(
   now: Date = new Date(),
   config: RuntimeConfig = loadRuntimeConfig(),
   fetchImpl?: FetchLike,
-  identity?: VoiceIdentity,
+  _identity?: VoiceIdentity,
 ): Promise<VoiceResponse> {
   let result = handleVoiceRequest(rawText)
 
-  if (result.command?.target === 'art' && config.enableArt && config.krServiceToken) {
-    const outcome = await submitArtGeneration(config, result.command, fetchImpl, identity)
-    const prompt = result.command.prompt ?? 'your image'
-    const who = identity?.name ? `, ${identity.name}` : ''
-
-    if (outcome.ok) {
-      const spokenText =
-        outcome.mode === 'generate'
-          ? `Done${who}. I generated ${prompt}. Check your gallery.`
-          : `On it${who}. I queued ${prompt}. It will appear in your gallery once it renders.`
-      result = {
-        ...result,
-        spokenText,
-        transcriptText: `${result.transcriptText}\n\n${outcome.message}`,
-        requiresConfirmation: false,
-      }
-    } else {
-      result = {
-        ...result,
-        transcriptText: `${result.transcriptText}\n\nArt submit error: ${outcome.message}`,
-      }
-      publishMessage('system', `Art submit error: ${outcome.message}`, now)
-    }
-  }
+  // Voice alone is never confirmation to submit an ArtJob.
+  // The trusted confirmation path will call submitConfirmedArt separately.
 
   if ((result.adapter === 'chat' || result.adapter === 'character') && config.enableChat && config.krServiceToken) {
     const outcome = await submitChatRequest(config, result.request, fetchImpl)

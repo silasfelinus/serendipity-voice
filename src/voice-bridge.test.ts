@@ -38,32 +38,19 @@ assert.equal(draft.adapter, 'art')
 assert.match(draft.spokenText, /draft/i)
 assert.equal(draft.requiresConfirmation, true)
 
-// With art enabled + a token, the bridge submits and speaks the real outcome.
+// Even with art enabled and a service token, unconfirmed voice never writes.
 resetBus()
 const enabledConfig = loadRuntimeConfig({
   SERENDIPITY_ENABLE_ART: 'true',
   SERENDIPITY_KR_SERVICE_TOKEN: 'test-token',
-  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
   SERENDIPITY_ART_SUBMIT_MODE: 'queue',
 })
-const calls: string[] = []
-const stubFetch: FetchLike = async (url, init) => {
-  calls.push(url)
-  assert.equal(init.headers['x-admin-token'], 'test-token')
-  return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 77 } }) }
-}
-const generated = await runVoiceRequest(
-  'Serendipity: generate art of a fox',
-  new Date(),
-  enabledConfig,
-  stubFetch,
-)
-assert.equal(generated.requiresConfirmation, false)
-assert.match(generated.spokenText, /queued a fox/i)
-assert.equal(calls.length, 1)
-assert.match(calls[0] ?? '', /\/api\/art\/queue$/)
-assert.match(generated.transcriptText, /Queued art job #77/)
-
+let artCalls = 0
+const unconfirmed = await runVoiceRequest('Serendipity: generate art of a fox', new Date(), enabledConfig,
+  async () => { artCalls++; throw Error('must not submit') })
+assert.equal(unconfirmed.requiresConfirmation, true)
+assert.match(unconfirmed.spokenText, /draft/i)
+assert.equal(artCalls, 0)
 resetBus()
 
 // With chat disabled, a chat request stays a stub reply (no real submission).
