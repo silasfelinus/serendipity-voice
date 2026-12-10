@@ -1,3 +1,4 @@
+const token = document.querySelector('#localToken')
 const utterance = document.querySelector('#utterance')
 const run = document.querySelector('#run')
 const statusText = document.querySelector('#statusText')
@@ -149,19 +150,20 @@ function renderActiveTab() {
 }
 
 async function handle() {
+  if (run.disabled) return
   setBusy(true)
 
   try {
     const response = await fetch('/api/handle', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: utterance.value }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token.value },
+      body: JSON.stringify({ text: utterance.value, requestId: crypto.randomUUID(), createdAt: Date.now() }),
     })
 
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'Request failed')
     renderResult(result)
-    setStatus('Handled locally. No external adapter was called.')
+    setStatus('Handled by the local draft-only runtime.')
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Request failed.')
   } finally {

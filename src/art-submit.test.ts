@@ -117,7 +117,6 @@ const ownedQueueFetch: FetchLike = async (url, init) => {
   return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 51 } }) }
 }
 await submitArtGeneration(config({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }), command, ownedQueueFetch, {
-  personId: 'amzn1.ask.person.SILAS',
   userId: 5,
   name: 'Silas',
   known: true,

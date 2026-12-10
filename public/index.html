@@ -13,7 +13,7 @@
           <span class="eyebrow">✦ local-only voice runtime</span>
           <h1 id="page-title">Serendipity Voice</h1>
           <p class="hero-copy">
-            A polished cockpit for the Alexa-facing runtime. Type a Serendipity request, route it through the same local dispatcher as the CLI, and inspect the spoken answer, transcript, adapter, safety posture, and raw payload.
+            A polished cockpit for the Windows-first runtime. Type a Serendipity request, route it through the same local dispatcher as the CLI, and inspect the spoken answer, transcript, adapter, safety posture, and raw payload.
           </p>
         </div>
 
@@ -47,6 +47,8 @@
           </div>
 
           <div class="input-wrap">
+            <label for="localToken">Local client credential (not saved)</label>
+            <input id="localToken" type="password" autocomplete="off" />
             <textarea id="utterance" spellcheck="true">Serendipity: ask AMI why my relay is cranky</textarea>
           </div>
 

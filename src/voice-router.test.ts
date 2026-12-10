@@ -18,7 +18,7 @@ check('Serendipity: what is the goal of Alexa Integration', {
   requiresConfirmation: false,
 })
 
-check('Alexa, ask Serendipity to what is next for kind robots', {
+check('Serendipity: what is next for kind robots', {
   domain: 'project',
   projectSlug: 'kind-robots',
   requiresConfirmation: false,
