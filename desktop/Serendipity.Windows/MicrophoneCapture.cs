@@ -102,7 +102,13 @@ public static class LocalSpeech
     // SAPI installed recognizers only: no remote recognizer or audio files.
     public static string Transcribe(byte[] pcm)
     {
-        if (pcm.Length < MicrophoneCapture.SampleRate / 2) return "";
+        var speech = Recognize(pcm);
+        return speech.Confidence >= 0.45f ? speech.Text : "";
+    }
+
+    public static SpeechText Recognize(byte[] pcm)
+    {
+        if (pcm.Length < MicrophoneCapture.SampleRate / 2) return new("", 0);
         var recognizers = SpeechRecognitionEngine.InstalledRecognizers();
         var recognizer = recognizers.FirstOrDefault(r => r.Culture.Name == CultureInfo.CurrentUICulture.Name)
             ?? recognizers.FirstOrDefault(r => r.Culture.TwoLetterISOLanguageName == CultureInfo.CurrentUICulture.TwoLetterISOLanguageName)
@@ -112,8 +118,9 @@ public static class LocalSpeech
         using var stream = new MemoryStream(pcm, writable: false);
         engine.SetInputToAudioStream(stream, new SpeechAudioFormatInfo(
             MicrophoneCapture.SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+        engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(650);
         engine.LoadGrammar(new DictationGrammar());
         var result = engine.Recognize(TimeSpan.FromSeconds(8));
-        return result is { Confidence: >= 0.45f } ? result.Text : "";
+        return result is null ? new("", 0) : new(result.Text, result.Confidence);
     }
 }
