@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { request } from 'node:http'
 import { createLocalServer } from './local-server.js'
 import { loadRuntimeConfig } from './runtime-config.js'
 import { resetBus, busSnapshot } from './relay-bus.js'
@@ -19,7 +20,16 @@ try {
   assert.equal((await fetch(base + '/api/bus')).status, 401)
   assert.equal((await post(packet, { authorization: 'Bearer incorrect' })).status, 401)
   assert.equal((await post(packet, { origin: 'https://untrusted.example' })).status, 403)
-  assert.equal((await post(packet, { host: 'untrusted.example' })).status, 403)
+  // Fetch/Undici can overwrite Host; use Node HTTP so the actual wire header is tested.
+  const wrongHostStatus = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(base + '/api/health', { headers: { ...headers, host: 'untrusted.example' } }, res => {
+      res.resume()
+      res.on('end', () => resolve(res.statusCode))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(wrongHostStatus, 403)
   assert.equal((await fetch(base + '/api/alexa', { method: 'POST', headers })).status, 404)
   assert.equal((await post({ ...packet, text: 'turn butterflies on' })).status, 400)
   assert.equal((await post({ ...packet, createdAt: Date.now() - 600_000 })).status, 400)
