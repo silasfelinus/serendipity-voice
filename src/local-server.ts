@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runVoiceRequest } from './voice-bridge.js'
 import { commandsSince, messagesSince, publishMessage, busSnapshot } from './relay-bus.js'
+import type { FetchLike } from './art-submit.js'
 import type { RuntimeConfig } from './runtime-config.js'
 
 const MAX_BODY = 16 * 1024
@@ -43,7 +44,7 @@ function cursor(url: URL): number {
   return n
 }
 
-type Options = { token: string; origins?: string[]; config: RuntimeConfig }
+type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike }
 type Receipt = { fingerprint: string; expires: number; result: Promise<unknown> }
 
 export function createLocalServer(options: Options) {
@@ -53,7 +54,7 @@ export function createLocalServer(options: Options) {
   const receipts = new Map<string, Receipt>()
   const allowed = new Set(options.origins ?? [])
   // HTTP remains read/draft only until scoped adapter and confirmation work.
-  const config = { ...options.config, enableArt: false, enableChat: false, enableProjectWork: false }
+  const config = { ...options.config, enableArt: false, enableChat: false }
 
   async function once(data: Record<string, unknown>, fingerprint: string, run: () => Promise<unknown>) {
     const id = data.requestId
@@ -122,7 +123,7 @@ export function createLocalServer(options: Options) {
         if (path === '/api/handle') {
           if (!/^serendipity\s*:\s*\S/i.test(text)) throw new HttpError(400, 'Use Serendipity: task')
           const normalized = text.replace(/^serendipity\s*:\s*/i, 'Serendipity: ')
-          return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), () => runVoiceRequest(normalized, new Date(), config)))
+          return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), () => runVoiceRequest(normalized, new Date(), config, options.fetchImpl)))
         }
         return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), async () => publishMessage('view', text)))
       }

@@ -102,58 +102,35 @@ const projectStub = await runVoiceRequest(
 assert.equal(projectStub.adapter, 'project')
 assert.match(projectStub.spokenText, /drafted a local project-work request/)
 
-// A plain project-status question (not a draft request) never fetches, even when enabled.
+// Enabled project reads and drafts use the current public projection.
 resetBus()
 const projectWorkConfig = loadRuntimeConfig({
   SERENDIPITY_ENABLE_PROJECT_WORK: 'true',
   SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
 })
-const readoutFetch: FetchLike = async () => {
-  throw new Error('should not fetch for a plain readout')
-}
-const readout = await runVoiceRequest(
-  'Serendipity: what is next for Alexa Integration',
-  new Date(),
-  projectWorkConfig,
-  readoutFetch,
-)
-assert.equal(readout.adapter, 'project')
-assert.match(readout.transcriptText, /Conductor roadmap.yaml remains authoritative/)
-
-// With project-work enabled, a draft request fetches real Conductor state and
-// speaks the next ready task plus any pending human gates.
-resetBus()
-const projectFetch: FetchLike = async (url) => {
+const projectFetch: FetchLike = async (url, init) => {
   assert.equal(url, 'https://kr.test/api/conductor/projects')
-  return {
-    ok: true,
-    status: 200,
-    json: async () => ({
-      projects: [
-        {
-          slug: 'newsfeed',
-          notesFromSilas: 'Aggregate the RSS feeds Silas already reads into one browsable stream.',
-          tasks: [
-            { id: 't-005', title: 'Build aggregation pipeline', status: 'ready', gateHuman: false, approvedByHuman: false },
-            { id: 't-013', title: 'Batch-verify feed sources', status: 'ready', gateHuman: true, approvedByHuman: false },
-          ],
-        },
-      ],
-    }),
-  }
+  assert.equal(init.method, 'GET')
+  return { ok: true, status: 200, json: async () => ({
+    projection: { status: 'ready', sourceCommitSha: 'a'.repeat(40), syncedAt: '2026-12-10T08:00:00Z' },
+    projects: [{ slug: 'newsfeed', goal: 'Aggregate the feeds', tasks: [
+      { id: 't-005', title: 'Build aggregation pipeline', status: 'ready', gateHuman: false },
+    ] }],
+  }) }
 }
-const projectDraft = await runVoiceRequest(
-  'Serendipity: draft a task for newsfeed to add feed retry logic',
-  new Date(),
-  projectWorkConfig,
-  projectFetch,
-)
-assert.equal(projectDraft.adapter, 'project')
+const readout = await runVoiceRequest('Serendipity: what is next for newsfeed', new Date(), projectWorkConfig, projectFetch)
+assert.equal(readout.adapter, 'project')
+assert.equal(readout.requiresConfirmation, false)
+assert.match(readout.spokenText, /Next reported ready task: Build aggregation pipeline/)
+assert.match(readout.spokenText, /Gate details are unavailable/)
+assert.match(readout.transcriptText, /Projection synced/)
+const projectDraft = await runVoiceRequest('Serendipity: draft a task for newsfeed to add feed retry logic', new Date(), projectWorkConfig, projectFetch)
 assert.equal(projectDraft.requiresConfirmation, true)
-assert.match(projectDraft.spokenText, /Next ready task: Build aggregation pipeline/)
-assert.match(projectDraft.spokenText, /1 task needs your approval/)
-assert.match(projectDraft.transcriptText, /Drafted Todos \(not posted\)/)
-assert.match(projectDraft.transcriptText, /No roadmap YAML was changed. No Todo was posted/)
+assert.match(projectDraft.transcriptText, /Local draft \(not posted\): add feed retry logic/)
+assert.match(projectDraft.transcriptText, /No roadmap or Todo was changed/)
+const offline = await runVoiceRequest('Serendipity: what is next for newsfeed', new Date(), projectWorkConfig, async () => { throw Error('offline') })
+assert.match(offline.spokenText, /unavailable/)
+assert.equal(offline.requiresConfirmation, true)
 
 resetBus()
 

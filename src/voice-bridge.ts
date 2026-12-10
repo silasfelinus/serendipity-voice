@@ -77,17 +77,18 @@ export async function runVoiceRequest(
   if (
     result.adapter === 'project' &&
     result.request.projectSlug &&
-    looksLikeProjectWorkDraft(result.request.userIntent) &&
     config.enableProjectWork
   ) {
     const status = await fetchProjectWorkStatus(config, result.request.projectSlug, fetchImpl)
 
     if (status.ok) {
-      result = composeProjectWorkResult(result.request, status)
+      result = composeProjectWorkResult(result.request, status, looksLikeProjectWorkDraft(result.request.userIntent))
     } else {
       result = {
         ...result,
-        transcriptText: `${result.transcriptText}\n\nProject status error: ${status.message}`,
+        spokenText: status.message,
+        transcriptText: status.message,
+        requiresConfirmation: true,
       }
       publishMessage('system', `Project status error: ${status.message}`, now)
     }

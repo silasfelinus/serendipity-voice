@@ -10,5 +10,6 @@ import './project-work-status.test.js'
 import './voice-bridge.test.js'
 
 await import('./local-server.test.js')
+await import('./project-http.test.js')
 
 console.log('all tests imported successfully')
