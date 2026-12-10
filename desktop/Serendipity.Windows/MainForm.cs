@@ -1,0 +1,264 @@
+using System.Net;
+
+namespace Serendipity.Windows;
+
+internal sealed class MainForm : Form
+{
+    private readonly ProtocolClient client = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly NotifyIcon tray = new();
+    private readonly System.Windows.Forms.Timer recordingTimer = new() { Interval = MicrophoneCapture.MaxSeconds * 1000 };
+    private readonly ComboBox devices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly TextBox token = new() { UseSystemPasswordChar = true, Dock = DockStyle.Fill, AccessibleName = "Local client credential" };
+    private readonly TextBox command = new() { Multiline = true, Dock = DockStyle.Fill, MaxLength = 2000, AccessibleName = "Command to review" };
+    private readonly TextBox response = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, AccessibleName = "Runtime response" };
+    private readonly Label connection = new() { AutoSize = true, Text = "Not connected" };
+    private readonly Label micState = new() { AutoSize = true, Text = "Microphone stopped" };
+    private readonly Button arm = new() { Text = "Start microphone", AutoSize = true };
+    private readonly Button mute = new() { Text = "Mute", AutoSize = true };
+    private readonly Button push = new() { Text = "Hold to talk", AutoSize = true };
+    private readonly Button record = new() { Text = "Start recording", AutoSize = true };
+    private readonly Button refresh = new() { Text = "Refresh devices", AutoSize = true };
+    private readonly Button connect = new() { Text = "Check connection", AutoSize = true };
+    private readonly Button send = new() { Text = "Send reviewed command", AutoSize = true };
+    private readonly Button discard = new() { Text = "Discard pending retry", AutoSize = true };
+    private MicrophoneCapture? capture;
+    private bool armed, muted, transcribing, sending, exiting;
+    private int generation;
+    private CommandEnvelope? pending;
+    private string? pendingBoot;
+
+    public MainForm()
+    {
+        Text = "Serendipity | Kind Robots";
+        MinimumSize = new Size(560, 600);
+        Size = new Size(680, 720);
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 10);
+        BackColor = Color.FromArgb(247, 248, 252);
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 12, AutoScroll = true };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 12; i++)
+            layout.RowStyles.Add(i == 7 || i == 10 ? new RowStyle(SizeType.Percent, i == 7 ? 35 : 65) : new RowStyle(SizeType.AutoSize));
+
+        layout.Controls.Add(new Label { Text = "SERENDIPITY", Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
+        layout.Controls.Add(new Label { Text = "Private Windows microphone • 127.0.0.1:4173 • no cloud listener", AutoSize = true }, 0, 1);
+        layout.Controls.Add(Row(new Label { Text = "Local client credential:", AutoSize = true }, connect, connection), 0, 2);
+        layout.Controls.Add(token, 0, 3);
+        layout.Controls.Add(Row(refresh, arm, mute, push, record), 0, 4);
+        layout.Controls.Add(devices, 0, 5);
+        layout.Controls.Add(micState, 0, 6);
+        layout.Controls.Add(command, 0, 7);
+        layout.Controls.Add(Row(send, discard), 0, 8);
+        layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 9);
+        layout.Controls.Add(response, 0, 10);
+        layout.Controls.Add(new Label { Text = "Closing hides the app and stops the microphone. Quit from the tray.", AutoSize = true }, 0, 11);
+        Controls.Add(layout);
+
+        tray.Icon = SystemIcons.Application;
+        tray.Text = "Serendipity - microphone stopped";
+        tray.Visible = true;
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("Open", null, (_, _) => ShowWindow());
+        menu.Items.Add("Stop microphone", null, (_, _) => Disarm());
+        menu.Items.Add("Quit", null, (_, _) => { exiting = true; Close(); });
+        tray.ContextMenuStrip = menu;
+        tray.DoubleClick += (_, _) => ShowWindow();
+
+        refresh.Click += (_, _) => RefreshDevices();
+        arm.Click += (_, _) => { if (armed) Disarm(); else { armed = true; micState.Text = "Ready. Hold to talk or start recording."; UpdateControls(); } };
+        mute.Click += (_, _) => { muted = !muted; if (muted) CancelCapture(); micState.Text = muted ? "Muted" : armed ? "Ready" : "Microphone stopped"; UpdateControls(); };
+        push.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) BeginCapture(); };
+        push.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) StopCapture(false); };
+        push.KeyDown += (_, e) => { if (e.KeyCode == Keys.Space) { e.SuppressKeyPress = true; BeginCapture(); } };
+        push.KeyUp += (_, e) => { if (e.KeyCode == Keys.Space) { e.SuppressKeyPress = true; StopCapture(false); } };
+        record.Click += (_, _) => { if (capture is null) BeginCapture(); else StopCapture(false); };
+        recordingTimer.Tick += (_, _) => StopCapture(false);
+        Deactivate += (_, _) => { if (capture is not null) CancelCapture(); };
+        connect.Click += async (_, _) => await CheckConnection();
+        send.Click += async (_, _) => await Send();
+        discard.Click += (_, _) => { pending = null; pendingBoot = null; response.Text = "Pending retry discarded. A new send will use a new command ID."; UpdateControls(); };
+        token.TextChanged += (_, _) => connection.Text = "Not connected";
+        FormClosing += OnClosing;
+        Shown += (_, _) => RefreshDevices();
+        UpdateControls();
+    }
+
+    private static FlowLayoutPanel Row(params Control[] controls)
+    {
+        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
+        row.Controls.AddRange(controls);
+        return row;
+    }
+
+    private void ShowWindow()
+    {
+        Show(); WindowState = FormWindowState.Normal; Activate();
+    }
+
+    private void RefreshDevices()
+    {
+        devices.Items.Clear();
+        try
+        {
+            foreach (var device in MicrophoneCapture.Devices()) devices.Items.Add(device);
+            if (devices.Items.Count > 0) devices.SelectedIndex = 0;
+            else micState.Text = "No microphone found. Typed input is available.";
+        }
+        catch { micState.Text = "Cannot enumerate microphones. Check Windows microphone privacy settings."; }
+        UpdateControls();
+    }
+
+    private void UpdateControls()
+    {
+        bool recording = capture is not null;
+        bool available = armed && !muted && !transcribing && devices.SelectedItem is MicrophoneDevice;
+        arm.Text = armed ? "Stop microphone" : "Start microphone";
+        mute.Text = muted ? "Unmute" : "Mute";
+        push.Enabled = available;
+        record.Enabled = available || recording;
+        record.Text = recording ? "Stop recording" : "Start recording";
+        devices.Enabled = !recording && !transcribing;
+        refresh.Enabled = devices.Enabled;
+        send.Enabled = !sending && !recording && !transcribing;
+        connect.Enabled = !sending;
+        discard.Enabled = !sending && pending is not null;
+        token.Enabled = !sending && pending is null;
+        command.ReadOnly = sending || pending is not null;
+        tray.Text = recording ? "Serendipity - RECORDING" : muted ? "Serendipity - muted" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
+    }
+
+    private void BeginCapture()
+    {
+        if (!armed || muted || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        try
+        {
+            capture = new MicrophoneCapture(device.Index);
+            recordingTimer.Start();
+            micState.Text = "RECORDING - release or stop (20 second limit)";
+            UpdateControls();
+            _ = ObserveCapture(capture, generation);
+        }
+        catch { micState.Text = "Microphone unavailable. Check permissions, device selection, and Windows privacy settings."; }
+    }
+
+    private void StopCapture(bool discardAudio)
+    {
+        recordingTimer.Stop();
+        capture?.Stop(discardAudio);
+    }
+
+    private void CancelCapture()
+    {
+        generation++;
+        StopCapture(true);
+        micState.Text = muted ? "Muted" : armed ? "Capture canceled" : "Microphone stopped";
+    }
+
+    private void Disarm()
+    {
+        armed = false; CancelCapture(); UpdateControls();
+    }
+
+    private async Task ObserveCapture(MicrophoneCapture active, int captureGeneration)
+    {
+        byte[] audio = [];
+        try
+        {
+            audio = await active.Completion;
+            capture = null;
+            recordingTimer.Stop();
+            if (audio.Length == 0 || captureGeneration != generation || !armed || muted || exiting) return;
+            transcribing = true;
+            micState.Text = "Recognizing locally...";
+            UpdateControls();
+            var text = await Task.Run(() => LocalSpeech.Transcribe(audio));
+            if (captureGeneration != generation || !armed || muted || exiting) return;
+            if (string.IsNullOrWhiteSpace(text)) micState.Text = "No confident speech. Try again or type.";
+            else
+            {
+                command.Text = text;
+                micState.Text = "Speech captured. Review and send.";
+            }
+        }
+        catch
+        {
+            capture = null;
+            if (captureGeneration == generation && !exiting)
+                micState.Text = "Local capture or speech recognition unavailable. Use typed input or check the Windows speech language.";
+        }
+        finally
+        {
+            Array.Clear(audio);
+            active.Dispose();
+            recordingTimer.Stop();
+            transcribing = false;
+            if (!IsDisposed && !exiting) UpdateControls();
+        }
+    }
+
+    private async Task CheckConnection()
+    {
+        if (sending) return;
+        sending = true; UpdateControls();
+        try
+        {
+            var health = await client.HealthAsync(token.Text, lifetime.Token);
+            connection.Text = "Connected: " + health.Mode;
+        }
+        catch (ArgumentException e) { connection.Text = e.Message; }
+        catch (LocalProtocolException e) { connection.Text = e.Message; }
+        catch { connection.Text = "Local runtime unavailable"; }
+        finally { sending = false; if (!exiting) UpdateControls(); }
+    }
+
+    private async Task Send()
+    {
+        if (sending || capture is not null || transcribing) return;
+        sending = true; UpdateControls();
+        try
+        {
+            var health = await client.HealthAsync(token.Text, lifetime.Token);
+            connection.Text = "Connected: " + health.Mode;
+            if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+            {
+                response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
+                return;
+            }
+            pending ??= CommandEnvelope.Create(command.Text);
+            pendingBoot ??= health.BootId;
+            var reply = await client.SendAsync(token.Text, pending, lifetime.Token);
+            response.Text = (reply.RequiresConfirmation ? "REVIEW REQUIRED\r\n" : "") +
+                (reply.BlockedReason is null ? "" : "BLOCKED: " + reply.BlockedReason + "\r\n") +
+                reply.SpokenText + "\r\n\r\n" + reply.TranscriptText;
+            pending = null; pendingBoot = null;
+        }
+        catch (ArgumentException e) { response.Text = e.Message; }
+        catch (LocalProtocolException e) when (e.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest)
+        {
+            response.Text = e.Message; pending = null; pendingBoot = null;
+        }
+        catch
+        {
+            response.Text = pending is null ? "Local runtime unavailable." : "No confirmed response. Retry retains the original request ID.";
+        }
+        finally { sending = false; if (!exiting) UpdateControls(); }
+    }
+
+    private void OnClosing(object? sender, FormClosingEventArgs e)
+    {
+        Disarm();
+        if (!exiting && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true; Hide(); return;
+        }
+        exiting = true;
+        lifetime.Cancel();
+        tray.Visible = false;
+        tray.Dispose();
+        recordingTimer.Dispose();
+        client.Dispose();
+        lifetime.Dispose();
+    }
+}

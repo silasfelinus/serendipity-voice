@@ -1,0 +1,48 @@
+name: Windows desktop CI
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-ci.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Protocol tests and desktop compilation
+        run: dotnet run --project desktop/Serendipity.Windows.Tests -c Release
+      - name: Publish self-contained app
+        run: dotnet publish desktop/Serendipity.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o desktop/publish
+      - name: Parse installer and test install, update, uninstall
+        shell: powershell
+        run: |
+          foreach ($file in @('desktop/install.ps1', 'desktop/uninstall.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+          $profileRoot = Join-Path $env:RUNNER_TEMP 'serendipity-desktop-test'
+          $env:LOCALAPPDATA = Join-Path $profileRoot 'Local'
+          $env:APPDATA = Join-Path $profileRoot 'Roaming'
+          $installed = Join-Path $env:LOCALAPPDATA 'KindRobots\Serendipity\Serendipity.Windows.exe'
+          $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Serendipity.lnk'
+          & .\desktop\install.ps1 -PublishedDirectory .\desktop\publish
+          if (-not (Test-Path $installed) -or -not (Test-Path $link)) { throw 'Install missing executable or shortcut.' }
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash desktop/publish/Serendipity.Windows.exe).Hash) { throw 'Install hash mismatch.' }
+          & .\desktop\install.ps1 -PublishedDirectory .\desktop\publish
+          $sentinel = Join-Path (Split-Path $installed) 'keep.txt'
+          Set-Content -LiteralPath $sentinel 'unrelated'
+          & .\desktop\uninstall.ps1
+          if ((Test-Path $installed) -or (Test-Path $link) -or -not (Test-Path $sentinel)) { throw 'Uninstall boundary failed.' }
+          & .\desktop\uninstall.ps1

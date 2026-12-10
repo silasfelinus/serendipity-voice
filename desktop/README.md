@@ -1,0 +1,36 @@
+# Windows desktop client (t-015)
+
+A WinForms .NET 10 Windows application using NAudio WinMM microphone enumeration
+and capture, with local Windows SAPI speech recognition. A microphone must be
+explicitly armed, then held or toggled to record (20 seconds maximum). Release
+to transcribe locally, review the text, and send. Closing the window, muting or
+stopping cancels capture; nothing is written to an audio file. The tray menu
+can reopen, stop the microphone or quit. No wake-word listener yet (t-016).
+Speech recognition depends on an installed Windows desktop speech language;
+unsupported microphones or missing language packs fall back to typed input.
+Recognition quality and permissions need real interactive hardware tests.
+
+The credential is the separate local runtime token, held in the form for this
+session only. The client cannot choose a remote endpoint, follow redirects or
+use a system proxy. It uses port 4173, health protocol v1 and the existing
+command envelope, retains the same request ID on ambiguous failure, and refuses
+automatic replay after a runtime restart or timeout. No KR admin token, credential
+persistence, cloud transcription, PM2 changes or audio publication.
+
+## Build and private installation
+
+Run in Windows PowerShell after the .NET 10 SDK is available:
+
+```powershell
+dotnet run --project desktop/Serendipity.Windows.Tests -c Release
+dotnet publish desktop/Serendipity.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o desktop/publish
+.\desktop\install.ps1 -PublishedDirectory .\desktop\publish
+```
+
+Quit from the tray before installing an update or uninstalling. Run
+`.\desktop\uninstall.ps1` to remove only the application and its shortcut.
+The install is per user, never launches PM2 or registers auto-start. Packaging
+and approved Ferngrotto startup remain t-021. CI verifies build, protocol
+contract, publish and install/uninstall in a runner-owned temporary profile.
+A real microphone, installed language and speech quality cannot be asserted
+by that runner; t-022 verifies the actual Ferngrotto setup.
