@@ -60,6 +60,11 @@ const noMatch = resolveMusicTarget(
 )
 assert.equal(noMatch.status, 'no-match')
 
+// Incomplete bounded searches must never offer an apparently unique file.
+for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(root, 'filler-' + i + '.txt'), '')
+const incomplete = resolveMusicTarget(makeRequest('Serendipity: play robot fox anthem'),
+  loadRuntimeConfig({ SERENDIPITY_ENABLE_MUSIC: 'true', SERENDIPITY_MUSIC_LIBRARY_ROOT: root }))
+assert.equal(incomplete.status, 'incomplete')
 fs.rmSync(root, { recursive: true, force: true })
 
 console.log('music-adapter: 5 checks passed')

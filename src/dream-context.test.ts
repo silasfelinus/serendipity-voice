@@ -51,6 +51,8 @@ try {
   assert.match(music.spokenText, /I found Robot Fox Anthem/)
   assert.equal(music.requiresConfirmation, true)
   assert.match(music.transcriptText, /No playback process/)
+  assert.equal(music.music?.relativePath, 'Robot Fox Anthem.mp3')
+  assert.equal(music.music?.libraryRoot, fs.realpathSync(root))
 } finally { fs.rmSync(root, { recursive: true, force: true }) }
 resetBus()
 console.log('Dream read and runtime-config music discovery checks passed')

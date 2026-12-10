@@ -23,7 +23,8 @@ public sealed record CommandEnvelope(string Text, Guid RequestId, long CreatedAt
 }
 
 public sealed record RuntimeHealth(int ProtocolVersion, string BootId, string Mode);
-public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason);
+public sealed record MusicOffer(string Title, string RelativePath, string LibraryRoot);
+public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason, MusicOffer? Music = null);
 
 public sealed class LocalProtocolException(HttpStatusCode status) : Exception($"Local runtime returned HTTP {(int)status}.")
 {

@@ -25,7 +25,7 @@ export type MusicResolution =
       target: string
     }
   | {
-      status: 'no-match'
+      status: 'no-match' | 'incomplete'
       target: string
       rootLabel: string
     }
@@ -34,6 +34,7 @@ export type MusicResolution =
       target: string
       rootLabel: string
       match: MusicMatch
+      libraryRoot: string
     }
   | {
       status: 'multiple-matches'
@@ -57,12 +58,13 @@ function toMusicMatch(root: string, filePath: string): MusicMatch {
   return { title, relativePath, extension }
 }
 
-function collectMatches(root: string, target: string): MusicMatch[] {
+function collectMatches(root: string, target: string): { matches: MusicMatch[]; complete: boolean } {
   const normalizedTarget = normalizeSearchText(target)
   const matches: MusicMatch[] = []
-  if (!normalizedTarget) return matches
+  if (!normalizedTarget) return { matches, complete: true }
   const stack = [root]
   let filesScanned = 0
+  let complete = true
 
   while (stack.length > 0 && matches.length < maxMatches && filesScanned < maxFilesScanned) {
     const current = stack.pop()
@@ -72,12 +74,13 @@ function collectMatches(root: string, target: string): MusicMatch[] {
     try {
       entries = fs.readdirSync(current, { withFileTypes: true })
     } catch {
+      complete = false
       continue
     }
 
     for (const entry of entries) {
       filesScanned += 1
-      if (filesScanned > maxFilesScanned) break
+      if (filesScanned > maxFilesScanned) { complete = false; break }
       if (entry.isSymbolicLink()) continue
       const entryPath = path.join(current, entry.name)
       if (entry.isDirectory()) {
@@ -94,7 +97,7 @@ function collectMatches(root: string, target: string): MusicMatch[] {
     }
   }
 
-  return matches
+  return { matches, complete: complete && stack.length === 0 && filesScanned < maxFilesScanned && matches.length < maxMatches }
 }
 
 function getRootLabel(root: string): string {
@@ -112,17 +115,20 @@ export function resolveMusicTarget(request: SerendipityVoiceRequest, config: Run
     return { target, status: 'missing-library-root' }
   }
 
-  const root = path.resolve(config.musicLibraryRoot)
-  const rootLabel = getRootLabel(root)
-
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+  let root: string
+  try {
+    root = fs.realpathSync(config.musicLibraryRoot)
+    if (!fs.statSync(root).isDirectory()) return { target, status: 'missing-library-root' }
+  } catch {
     return { target, status: 'missing-library-root' }
   }
+  const rootLabel = getRootLabel(root)
 
-  const matches = collectMatches(root, target)
+  const { matches, complete } = collectMatches(root, target)
   const [firstMatch] = matches
+  if (!complete && matches.length < 2) return { target, rootLabel, status: 'incomplete' }
   if (!firstMatch) return { target, rootLabel, status: 'no-match' }
-  if (matches.length === 1) return { target, rootLabel, status: 'single-match', match: firstMatch }
+  if (matches.length === 1) return { target, rootLabel, status: 'single-match', match: firstMatch, libraryRoot: root }
   return { target, rootLabel, status: 'multiple-matches', matches }
 }
 
@@ -149,6 +155,10 @@ export function handleMusicRequest(request: SerendipityVoiceRequest, config: Run
     })
   }
 
+  if (resolution.status === 'incomplete') {
+    return makeVoiceResponse({ request, adapter: 'music', spokenText: 'The library search was incomplete. No unique track can be confirmed.', requiresConfirmation: true })
+  }
+
   if (resolution.status === 'no-match') {
     return makeVoiceResponse({
       request,
@@ -170,11 +180,15 @@ export function handleMusicRequest(request: SerendipityVoiceRequest, config: Run
     })
   }
 
+  if (resolution.status !== 'single-match') throw new Error('Unexpected music resolution')
   return makeVoiceResponse({
     request,
     adapter: 'music',
-    spokenText: `I found ${resolution.match.title}. I can queue it for local playback once the player bridge is connected.`,
-    transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nLibrary: ${resolution.rootLabel}\nTrack: ${resolution.match.title}\nPlanned local path: ${resolution.match.relativePath}\nNo playback process was launched by this adapter.`,
+    spokenText: `I found ${resolution.match.title}. ${['.wav', '.mp3', '.m4a', '.aac', '.flac'].includes(resolution.match.extension) ? 'Ready for playback in the Windows app.' : 'This format is not supported by the Windows player.'}`,
+    ...(['.wav', '.mp3', '.m4a', '.aac', '.flac'].includes(resolution.match.extension)
+      ? { music: { title: resolution.match.title, relativePath: resolution.match.relativePath, libraryRoot: resolution.libraryRoot } }
+      : {}),
+    transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nLibrary: ${resolution.rootLabel}\nTrack: ${resolution.match.title}\nPlanned local path: ${resolution.match.relativePath}\nNo playback process was launched by this adapter. Confirm in the Windows app.`,
     requiresConfirmation: true,
   })
 }

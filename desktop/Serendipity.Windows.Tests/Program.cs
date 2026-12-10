@@ -109,6 +109,34 @@ Check(!SpeechTurn.CanRearm(null, true, true, true, false, true), "no receipt mea
 Check(!SpeechTurn.CanRearm(new("blocked", "", false, "gate"), true, true, true, false, true), "blocked receipt stops rearm");
 Console.WriteLine("Speech output receipt and turn-taking contract checks passed.");
 
+// Playback path validation is hardware-independent; decoding and sound are tested on Ferngrotto.
+var library = Path.Combine(Path.GetTempPath(), "serendipity-music-" + Guid.NewGuid());
+Directory.CreateDirectory(library);
+try
+{
+    Directory.CreateDirectory(Path.Combine(library, "albums"));
+    var track = Path.Combine(library, "albums", "fox.mp3");
+    File.WriteAllText(track, "fixture");
+    var offer = new MusicOffer("Fox", @"albums\fox.mp3", library);
+    Check(MusicPath.Resolve(library, offer) == track, "approved track");
+    foreach (var invalid in new[] {
+        offer with { RelativePath = @"..\fox.mp3" }, offer with { RelativePath = track },
+        offer with { RelativePath = @"albums\fox.mp3:secret" },
+        offer with { RelativePath = @"albums\.\fox.mp3" },
+        offer with { RelativePath = @"albums\missing.exe" },
+        offer with { LibraryRoot = Path.GetDirectoryName(library)! },
+        offer with { LibraryRoot = @"\\server\share" },
+    })
+    {
+        bool rejected = false;
+        try { MusicPath.Resolve(library, invalid); }
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException) { rejected = true; }
+        Check(rejected, "unsafe or missing track rejected");
+    }
+}
+finally { Directory.Delete(library, true); }
+Console.WriteLine("Music library path safety checks passed.");
+
 sealed class FakeSpeechOutput : ISpeechOutput
 {
     public bool Finish { get; set; } = true;
