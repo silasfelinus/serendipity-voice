@@ -1,11 +1,6 @@
 export type RuntimeMode = 'local' | 'relay'
 
-// How the runtime submits a real art request to Kind Robots:
-// - 'conductor' (default) → POST /api/conductor/art-request. The documented
-//                preferred conductor→KR path (scripts/request_art.py): queues the
-//                request into the conductor art YAML for a worker to generate.
-// - 'queue'    → POST /api/art/queue (durable ArtJob DB queue; home relay claims).
-// - 'generate' → POST /api/art/generate (synchronous A1111). Use only with explicit authorization.
+// Queue is the only supported confirmed submission path; old modes fail closed.
 export type ArtSubmitMode = 'conductor' | 'queue' | 'generate'
 
 export type RuntimeConfig = {
@@ -38,8 +33,8 @@ function parseMode(value: string | undefined): RuntimeMode {
 
 function parseArtSubmitMode(value: string | undefined): ArtSubmitMode {
   const mode = value?.trim().toLowerCase()
-  if (mode === 'generate' || mode === 'queue') return mode
-  return 'conductor'
+  if (mode === 'generate' || mode === 'conductor') return mode
+  return 'queue'
 }
 
 function optionalString(value: string | undefined): string | undefined {

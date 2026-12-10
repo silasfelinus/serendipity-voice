@@ -30,3 +30,12 @@ SERENDIPITY_KIND_ROBOTS_BASE_URL to the intended HTTPS Kind Robots instance (or
 local HTTP). Requests use the public commit-stamped projection without sending
 any service credential. Readouts include sync/source evidence and never claim
 that redacted gates are cleared. Drafts remain local; chat/art writes remain disabled.
+
+Art requests remain drafts at the HTTP and voice bridge boundaries. The
+server-side submitConfirmedArt adapter implements the current /api/art/enqueue
+contract with a separate user/scoped art credential, reviewed prompt/style/size,
+private visibility and stable requestKey. It never uses the admin service token,
+legacy direct generation or public Conductor art paths. A job receipt is not
+verified delivery. Do not automatically retry ambiguous results; check the queue.
+A trusted user confirmation workflow must be connected before the adapter is
+reachable from a desktop client (t-019). No gallery label is treated as ownership.

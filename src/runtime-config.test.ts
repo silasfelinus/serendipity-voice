@@ -31,7 +31,7 @@ const unknownMode = loadRuntimeConfig({ SERENDIPITY_RUNTIME_MODE: 'moonbase' })
 assert.equal(unknownMode.mode, 'local')
 
 // Art submission config.
-assert.equal(defaults.artSubmitMode, 'conductor')
+assert.equal(defaults.artSubmitMode, 'queue')
 assert.equal(defaults.krServiceToken, undefined)
 assert.equal(defaults.artServerName, undefined)
 
@@ -44,6 +44,6 @@ assert.equal(artConfig.artSubmitMode, 'generate')
 assert.equal(artConfig.krServiceToken, 'secret-token')
 assert.equal(artConfig.artServerName, 'studio-a1111')
 assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'queue' }).artSubmitMode, 'queue')
-assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'conductor')
+assert.equal(loadRuntimeConfig({ SERENDIPITY_ART_SUBMIT_MODE: 'nonsense' }).artSubmitMode, 'queue')
 
 console.log('runtime-config: local regression checks passed')
