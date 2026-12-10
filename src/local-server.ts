@@ -1,0 +1,146 @@
+import { createHash, timingSafeEqual, randomUUID } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { runVoiceRequest } from './voice-bridge.js'
+import { commandsSince, messagesSince, publishMessage, busSnapshot } from './relay-bus.js'
+import type { RuntimeConfig } from './runtime-config.js'
+
+const MAX_BODY = 16 * 1024
+const WINDOW_MS = 5 * 60_000
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const hash = (s: string) => createHash('sha256').update(s).digest()
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message) }
+}
+
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
+    throw new HttpError(415, 'Expected application/json')
+  }
+  if (Number(req.headers['content-length']) > MAX_BODY) throw new HttpError(413, 'Body too large')
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const part of req.iterator({ destroyOnReturn: false })) {
+    const chunk = Buffer.isBuffer(part) ? part : Buffer.from(part)
+    size += chunk.length
+    if (size > MAX_BODY) throw new HttpError(413, 'Body too large')
+    chunks.push(chunk)
+  }
+  try {
+    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error()
+    return parsed as Record<string, unknown>
+  } catch { throw new HttpError(400, 'Invalid JSON object') }
+}
+function send(res: ServerResponse, status: number, payload: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(payload))
+}
+function cursor(url: URL): number {
+  const n = Number(url.searchParams.get('since') ?? '0')
+  if (!Number.isSafeInteger(n) || n < 0) throw new HttpError(400, 'Invalid cursor')
+  return n
+}
+
+type Options = { token: string; origins?: string[]; config: RuntimeConfig }
+type Receipt = { fingerprint: string; expires: number; result: Promise<unknown> }
+
+export function createLocalServer(options: Options) {
+  const enabled = options.token.length >= 32 && options.token !== options.config.krServiceToken
+  const digest = hash(options.token)
+  const bootId = randomUUID()
+  const receipts = new Map<string, Receipt>()
+  const allowed = new Set(options.origins ?? [])
+  // HTTP remains read/draft only until scoped adapter and confirmation work.
+  const config = { ...options.config, enableArt: false, enableChat: false, enableProjectWork: false }
+
+  async function once(data: Record<string, unknown>, fingerprint: string, run: () => Promise<unknown>) {
+    const id = data.requestId
+    const created = data.createdAt
+    const now = Date.now()
+    if (typeof id !== 'string' || !UUID.test(id) || typeof created !== 'number' ||
+        !Number.isSafeInteger(created) || Math.abs(now - created) >= WINDOW_MS) {
+      throw new HttpError(400, 'Invalid or expired request ID/timestamp')
+    }
+    const key = id.toLowerCase()
+    for (const [k, value] of receipts) if (value.expires <= now) receipts.delete(k)
+    const prior = receipts.get(key)
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw new HttpError(409, 'Request ID already used')
+      return prior.result
+    }
+    if (receipts.size >= 512) throw new HttpError(429, 'Request capacity reached')
+    const result = Promise.resolve().then(run)
+    receipts.set(key, { fingerprint, expires: created + WINDOW_MS, result })
+    return result
+  }
+
+  return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => {
+    res.setHeader('cache-control', 'no-store')
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('referrer-policy', 'no-referrer')
+    res.setHeader('content-security-policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    void (async () => {
+      const port = req.socket.localPort
+      const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port])
+      const host = req.headers.host ?? ''
+      if (!hosts.has(host) || req.socket.remoteAddress !== '127.0.0.1') throw new HttpError(403, 'Local host required')
+      const origin = req.headers.origin
+      if (origin) {
+        if (origin !== 'http://' + host && !allowed.has(origin)) throw new HttpError(403, 'Origin not allowed')
+        res.setHeader('access-control-allow-origin', origin)
+        res.setHeader('vary', 'Origin')
+        res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
+        res.setHeader('access-control-allow-headers', 'authorization, content-type')
+      }
+      const url = new URL(req.url ?? '/', 'http://' + host)
+      if (url.origin !== 'http://' + host) throw new HttpError(400, 'Invalid request target')
+      const path = url.pathname
+      const methods: Record<string, string> = {
+        '/api/handle': 'POST', '/api/commands': 'GET', '/api/messages': 'GET, POST',
+        '/api/bus': 'GET', '/api/health': 'GET',
+      }
+      if (path.startsWith('/api/')) {
+        const method = Object.hasOwn(methods, path) ? methods[path] : undefined
+        if (!method) throw new HttpError(404, 'Not found')
+        if (req.method === 'OPTIONS' && origin) { res.writeHead(204); res.end(); return }
+        if (!method.split(', ').includes(req.method ?? '')) {
+          res.setHeader('allow', method)
+          throw new HttpError(405, 'Method not allowed')
+        }
+        if (!enabled) throw new HttpError(503, 'Local authentication is not configured')
+        const auth = req.headers.authorization ?? ''
+        if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
+        if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: 'draft-only' })
+        if (path === '/api/bus') return send(res, 200, { ...busSnapshot(), bootId })
+        if (path === '/api/commands') return send(res, 200, { ...commandsSince(cursor(url)), bootId })
+        if (path === '/api/messages' && req.method === 'GET') return send(res, 200, { ...messagesSince(cursor(url)), bootId })
+        const data = await body(req)
+        if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 2000) throw new HttpError(400, 'Missing or oversized text')
+        const text = data.text.trim()
+        if (path === '/api/handle') {
+          if (!/^serendipity\s*:\s*\S/i.test(text)) throw new HttpError(400, 'Use Serendipity: task')
+          const normalized = text.replace(/^serendipity\s*:\s*/i, 'Serendipity: ')
+          return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), () => runVoiceRequest(normalized, new Date(), config)))
+        }
+        return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), async () => publishMessage('view', text)))
+      }
+      if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed')
+      const assets: Record<string, [string, string]> = {
+        '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'],
+        '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'],
+      }
+      const asset = Object.hasOwn(assets, path) ? assets[path] : undefined
+      if (!asset) throw new HttpError(404, 'Not found')
+      const file = await readFile(join(process.cwd(), 'public', asset[0]))
+      res.writeHead(200, { 'content-type': asset[1] + '; charset=utf-8' })
+      res.end(file)
+    })().catch((error: unknown) => {
+      if (res.headersSent || res.destroyed) return
+      const status = error instanceof HttpError ? error.status : 500
+      if (status === 413) res.setHeader('connection', 'close')
+      send(res, status, { error: error instanceof HttpError ? error.message : 'Request failed' })
+    })
+  })
+}

@@ -15,16 +15,5 @@ module.exports = {
       max_restarts: 10,
       time: true,
     },
-    {
-      name: 'serendipity-tunnel',
-      cwd: __dirname,
-      script: tsxCli,
-      args: 'src/dev-tunnel.ts',
-      interpreter: process.execPath,
-      autorestart: true,
-      restart_delay: 3000,
-      max_restarts: 10,
-      time: true,
-    },
   ],
 }

@@ -81,11 +81,4 @@ if (-not (Test-WindowsNodeModules)) {
   throw 'Windows Node dependency verification still fails after reinstalling node_modules.'
 }
 
-& $powershellPath `
-  -NoProfile `
-  -ExecutionPolicy Bypass `
-  -File $innerSetupPath `
-  -TaskName $TaskName `
-  -DelaySeconds $DelaySeconds
-
-exit $LASTEXITCODE
+Write-Host 'Windows dependencies ready. Run npm run dev:web after configuring local authentication.'

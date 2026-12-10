@@ -257,11 +257,7 @@ export function stripSerendipityPrefix(rawText: string): string {
   const text = rawText.trim().replace(/\s+/g, ' ')
   const lowered = text.toLowerCase()
   const prefixes = [
-    'alexa, ask serendipity to ',
-    'alexa ask serendipity to ',
     'ask serendipity to ',
-    'alexa, open serendipity and ',
-    'alexa open serendipity and ',
     'open serendipity and ',
     'serendipity: ',
     'serendipity, ',
@@ -272,7 +268,7 @@ export function stripSerendipityPrefix(rawText: string): string {
     if (lowered.startsWith(prefix)) return text.slice(prefix.length).trim()
   }
 
-  if (['serendipity', 'alexa, open serendipity', 'alexa open serendipity', 'open serendipity'].includes(lowered)) {
+  if (['serendipity', 'open serendipity'].includes(lowered)) {
     return ''
   }
 

@@ -1,6 +1,6 @@
 // The voice bridge is the one place that both handles a request and publishes
-// its results to the relay bus. Every entry point (local web cockpit, Alexa
-// endpoint) funnels through here so the Serendipity view always sees the same
+// its results to the relay bus. Local callers funnel through here so the
+// Serendipity view always sees the same
 // message feed and command stream, no matter how the request arrived.
 //
 // It is also where a real art or chat/character request is actually submitted
@@ -10,15 +10,8 @@
 
 import { handleVoiceRequest, looksLikeProjectWorkDraft } from './handle-voice-request.js'
 import { publishCommand, publishMessage } from './relay-bus.js'
-import {
-  alexaEventToVoiceText,
-  extractPersonId,
-  toAlexaResponse,
-  type AlexaSkillEvent,
-  type AlexaSkillResponse,
-} from './alexa/skill-event.js'
 import { loadRuntimeConfig, type RuntimeConfig } from './runtime-config.js'
-import { resolvePersonIdentity, type VoiceIdentity } from './identity.js'
+import type { VoiceIdentity } from './identity.js'
 import { submitArtGeneration, type FetchLike } from './art-submit.js'
 import { submitChatRequest } from './chat-submit.js'
 import { fetchProjectWorkStatus } from './project-work-status.js'
@@ -106,27 +99,3 @@ export async function runVoiceRequest(
   return result
 }
 
-// Same as runVoiceRequest but for an Alexa skill event: extracts the utterance,
-// runs it, publishes to the bus, and returns the Alexa-shaped response the
-// skill endpoint must reply with.
-export async function runAlexaEvent(
-  event: AlexaSkillEvent,
-  now: Date = new Date(),
-  config: RuntimeConfig = loadRuntimeConfig(),
-  fetchImpl?: FetchLike,
-): Promise<{ result: VoiceResponse; alexa: AlexaSkillResponse }> {
-  const identity = resolvePersonIdentity(config, extractPersonId(event))
-
-  // First time an unmapped voice is heard, surface its personId on the feed so
-  // the operator can link it to a Kind Robots user in SERENDIPITY_PERSON_MAP.
-  if (identity.personId && !identity.known) {
-    publishMessage(
-      'system',
-      `Heard a new voice (personId ${identity.personId}). Add it to SERENDIPITY_PERSON_MAP to link a Kind Robots user.`,
-      now,
-    )
-  }
-
-  const result = await runVoiceRequest(alexaEventToVoiceText(event), now, config, fetchImpl, identity)
-  return { result, alexa: toAlexaResponse(result) }
-}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-import { runVoiceRequest, runAlexaEvent } from './voice-bridge.js'
-import { busSnapshot, commandsSince, messagesSince, resetBus } from './relay-bus.js'
+import { runVoiceRequest } from './voice-bridge.js'
+import { busSnapshot, messagesSince, resetBus } from './relay-bus.js'
 import { loadRuntimeConfig } from './runtime-config.js'
 import type { FetchLike } from './art-submit.js'
 
@@ -26,27 +26,6 @@ assert.match(afterControl.messages[0]?.text ?? '', /Turning butterflies on/)
 await runVoiceRequest('Serendipity: ask AMI why my relay is cranky', new Date(), baseConfig)
 assert.equal(busSnapshot().commands.length, 1)
 assert.equal(busSnapshot().messages.length, 2)
-
-// The Alexa path publishes identically and returns an Alexa-shaped reply.
-resetBus()
-const alexa = await runAlexaEvent(
-  {
-    request: {
-      type: 'IntentRequest',
-      intent: {
-        name: 'SerendipityRequestIntent',
-        slots: { request: { name: 'request', value: 'turn butterflies on' } },
-      },
-    },
-  },
-  new Date(),
-  baseConfig,
-)
-assert.equal(alexa.alexa.version, '1.0')
-assert.match(alexa.alexa.response.outputSpeech.text, /Turning butterflies on/)
-assert.equal(commandsSince(0).commands.length, 1)
-assert.equal(commandsSince(0).commands[0]?.effectId, 'butterfly-animation')
-assert.equal(messagesSince(0).messages.length, 1)
 
 // With art disabled, an art request stays a draft (no real submission).
 resetBus()
@@ -84,61 +63,6 @@ assert.match(generated.spokenText, /queued a fox/i)
 assert.equal(calls.length, 1)
 assert.match(calls[0] ?? '', /\/api\/art\/queue$/)
 assert.match(generated.transcriptText, /Queued art job #77/)
-
-resetBus()
-
-// Personalization: a mapped voice profile gets a named reply + userId on the job.
-const personalizedConfig = loadRuntimeConfig({
-  SERENDIPITY_ENABLE_ART: 'true',
-  SERENDIPITY_KR_SERVICE_TOKEN: 'test-token',
-  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
-  SERENDIPITY_ART_SUBMIT_MODE: 'queue',
-  SERENDIPITY_PERSON_MAP: '{"amzn1.ask.person.SILAS": {"userId": 5, "name": "Silas"}}',
-})
-let personalizedBody: unknown = null
-const personalizedFetch: FetchLike = async (_url, init) => {
-  personalizedBody = JSON.parse(init.body ?? '')
-  return { ok: true, status: 201, json: async () => ({ success: true, data: { id: 88 } }) }
-}
-const personalized = await runAlexaEvent(
-  {
-    request: {
-      type: 'IntentRequest',
-      intent: {
-        name: 'SerendipityRequestIntent',
-        slots: { request: { name: 'request', value: 'generate art of a fox' } },
-      },
-    },
-    context: { System: { person: { personId: 'amzn1.ask.person.SILAS' } } },
-  },
-  new Date(),
-  personalizedConfig,
-  personalizedFetch,
-)
-assert.match(personalized.result.spokenText, /On it, Silas\. I queued a fox/)
-assert.equal((personalizedBody as { payload: Record<string, unknown> }).payload.userId, 5)
-
-// An unmapped voice surfaces a discovery message on the feed.
-resetBus()
-await runAlexaEvent(
-  {
-    request: {
-      type: 'IntentRequest',
-      intent: {
-        name: 'SerendipityRequestIntent',
-        slots: { request: { name: 'request', value: 'turn butterflies on' } },
-      },
-    },
-    context: { System: { person: { personId: 'amzn1.ask.person.NEWBIE' } } },
-  },
-  new Date(),
-  personalizedConfig,
-)
-assert.ok(
-  messagesSince(0).messages.some(
-    (m) => m.role === 'system' && /new voice \(personId amzn1\.ask\.person\.NEWBIE\)/.test(m.text),
-  ),
-)
 
 resetBus()
 
@@ -233,4 +157,4 @@ assert.match(projectDraft.transcriptText, /No roadmap YAML was changed. No Todo 
 
 resetBus()
 
-console.log('voice-bridge: 30 checks passed')
+console.log('voice-bridge: local regression checks passed')
