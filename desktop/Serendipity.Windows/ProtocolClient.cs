@@ -1,0 +1,86 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+
+namespace Serendipity.Windows;
+
+public sealed record CommandEnvelope(string Text, Guid RequestId, long CreatedAt)
+{
+    public static CommandEnvelope Create(string text) =>
+        new(Normalize(text), Guid.NewGuid(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    public static string Normalize(string input)
+    {
+        var text = input.Trim();
+        text = Regex.Replace(text, @"^serendipity\s*:\s*", "", RegexOptions.IgnoreCase);
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 1986)
+            throw new ArgumentException("Enter a command of at most 1986 characters.");
+        return "Serendipity: " + text;
+    }
+
+    public bool IsRetryable(long now) => now >= CreatedAt && now - CreatedAt < 4 * 60_000;
+}
+
+public sealed record RuntimeHealth(int ProtocolVersion, string BootId, string Mode);
+public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason);
+
+public sealed class LocalProtocolException(HttpStatusCode status) : Exception($"Local runtime returned HTTP {(int)status}.")
+{
+    public HttpStatusCode Status { get; } = status;
+}
+
+public sealed class ProtocolClient : IDisposable
+{
+    private readonly HttpClient http;
+    private static readonly Uri LocalBase = new("http://127.0.0.1:4173/");
+
+    public ProtocolClient() : this(new HttpClientHandler
+    {
+        AllowAutoRedirect = false, UseProxy = false, UseCookies = false
+    }) { }
+
+    // Injection seam for protocol tests. Production only uses the fixed loopback handler.
+    public ProtocolClient(HttpMessageHandler handler)
+    {
+        http = new HttpClient(handler) { BaseAddress = LocalBase, Timeout = TimeSpan.FromSeconds(15) };
+    }
+
+    private static HttpRequestMessage Request(HttpMethod method, string route, string token)
+    {
+        if (token.Length < 32 || token.Any(char.IsWhiteSpace))
+            throw new ArgumentException("Enter the separate local client credential (32+ characters).");
+        var request = new HttpRequestMessage(method, new Uri(LocalBase, route));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
+    private async Task<T> Read<T>(HttpRequestMessage request, CancellationToken cancel)
+    {
+        using var response = await http.SendAsync(request, cancel);
+        if (!response.IsSuccessStatusCode) throw new LocalProtocolException(response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken: cancel)
+            ?? throw new InvalidDataException("Invalid local runtime response.");
+    }
+
+    public async Task<RuntimeHealth> HealthAsync(string token, CancellationToken cancel = default)
+    {
+        using var request = Request(HttpMethod.Get, "api/health", token);
+        var health = await Read<RuntimeHealth>(request, cancel);
+        if (health.ProtocolVersion != 1 || string.IsNullOrWhiteSpace(health.BootId))
+            throw new InvalidDataException("Unsupported local runtime protocol.");
+        return health;
+    }
+
+    public async Task<VoiceReply> SendAsync(string token, CommandEnvelope envelope, CancellationToken cancel = default)
+    {
+        using var request = Request(HttpMethod.Post, "api/handle", token);
+        request.Content = JsonContent.Create(envelope);
+        var reply = await Read<VoiceReply>(request, cancel);
+        if (reply.SpokenText is null || reply.TranscriptText is null)
+            throw new InvalidDataException("Invalid command receipt.");
+        return reply;
+    }
+
+    public void Dispose() => http.Dispose();
+}
