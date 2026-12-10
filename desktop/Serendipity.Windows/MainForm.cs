@@ -29,9 +29,17 @@ internal sealed class MainForm : Form
     private readonly ComboBox voices = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, AccessibleName = "Installed Windows voice" };
     private readonly CheckBox speakReplies = new() { Text = "Speak replies", AutoSize = true };
     private readonly CheckBox repeatWake = new() { Text = "Listen again after reply", AutoSize = true };
-    private readonly Button stopSpeech = new() { Text = "Stop speech / turn", AutoSize = true };
+    private readonly Button stopSpeech = new() { Text = "Stop audio / turn", AutoSize = true };
     private readonly Label speechState = new() { AutoSize = true, Text = "Speech off" };
     private CancellationTokenSource? speakingCancellation;
+    private readonly MusicPlayback musicPlayer = new();
+    private readonly Button chooseLibrary = new() { Text = "Approve music folder", AutoSize = true };
+    private readonly Button playMusic = new() { Text = "Play matched track", AutoSize = true };
+    private readonly CheckBox autoMusic = new() { Text = "Auto-play matching music", AutoSize = true };
+    private readonly Label musicState = new() { Text = "Music off", AutoSize = true };
+    private string? approvedLibrary;
+    private MusicOffer? musicOffer;
+    private CancellationTokenSource? musicCancellation;
     private WakeListener? listener;
     private MicrophoneCapture? capture;
     private bool armed, muted, transcribing, sending, exiting;
@@ -48,10 +56,10 @@ internal sealed class MainForm : Form
         Font = new Font("Segoe UI", 10);
         BackColor = Color.FromArgb(247, 248, 252);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 13, AutoScroll = true };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 14, AutoScroll = true };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 13; i++)
-            layout.RowStyles.Add(i == 7 || i == 11 ? new RowStyle(SizeType.Percent, i == 7 ? 35 : 65) : new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < 14; i++)
+            layout.RowStyles.Add(i == 7 || i == 12 ? new RowStyle(SizeType.Percent, i == 7 ? 35 : 65) : new RowStyle(SizeType.AutoSize));
 
         layout.Controls.Add(new Label { Text = "SERENDIPITY", Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
         layout.Controls.Add(new Label { Text = "Private Windows microphone • 127.0.0.1:4173 • no cloud listener", AutoSize = true }, 0, 1);
@@ -64,8 +72,9 @@ internal sealed class MainForm : Form
         layout.Controls.Add(Row(send, discard), 0, 8);
         layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 9);
         layout.Controls.Add(Row(speakReplies, voices, repeatWake, stopSpeech, speechState), 0, 10);
-        layout.Controls.Add(response, 0, 11);
-        layout.Controls.Add(new Label { Text = "Closing hides the app and stops the microphone. Quit from the tray.", AutoSize = true }, 0, 12);
+        layout.Controls.Add(Row(chooseLibrary, autoMusic, playMusic, musicState), 0, 11);
+        layout.Controls.Add(response, 0, 12);
+        layout.Controls.Add(new Label { Text = "Closing hides the app and stops the microphone. Quit from the tray.", AutoSize = true }, 0, 13);
         Controls.Add(layout);
 
         tray.Icon = SystemIcons.Application;
@@ -74,7 +83,7 @@ internal sealed class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open", null, (_, _) => ShowWindow());
         menu.Items.Add("Stop microphone", null, (_, _) => Disarm());
-        menu.Items.Add("Stop speech / turn", null, (_, _) => StopTurn());
+        menu.Items.Add("Stop audio / turn", null, (_, _) => StopTurn());
         menu.Items.Add("Quit", null, (_, _) => { exiting = true; Close(); });
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => ShowWindow();
@@ -99,6 +108,8 @@ internal sealed class MainForm : Form
         connect.Click += async (_, _) => await CheckConnection();
         send.Click += async (_, _) => await Send();
         stopSpeech.Click += (_, _) => StopTurn();
+        chooseLibrary.Click += (_, _) => ApproveLibrary();
+        playMusic.Click += async (_, _) => await PlayMatchedMusic();
         speakReplies.CheckedChanged += (_, _) => { if (!speakReplies.Checked) repeatWake.Checked = false; UpdateControls(); };
         routeWake.CheckedChanged += (_, _) => { if (!routeWake.Checked) repeatWake.Checked = false; UpdateControls(); };
         discard.Click += (_, _) => { pending = null; pendingBoot = null; response.Text = "Pending retry discarded. A new send will use a new command ID."; UpdateControls(); };
@@ -150,15 +161,19 @@ internal sealed class MainForm : Form
     {
         bool recording = capture is not null;
         bool listening = listener is not null;
-        bool available = armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
+        bool playingMusic = musicCancellation is not null;
+        bool available = !playingMusic && armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
         wake.Text = listening ? "Stop wake listening" : "Listen for Serendipity";
         wake.Enabled = listening || (available && !recording);
         routeWake.Enabled = !listening && !recording && !transcribing && !sending;
-        bool idle = !listening && !recording && !transcribing && !sending;
+        bool idle = !playingMusic && !listening && !recording && !transcribing && !sending;
         speakReplies.Enabled = idle && voices.Items.Count > 0;
         voices.Enabled = idle && speakReplies.Checked;
         repeatWake.Enabled = idle && speakReplies.Checked && routeWake.Checked && voices.Items.Count > 0;
-        stopSpeech.Enabled = sending;
+        stopSpeech.Enabled = sending || playingMusic;
+        chooseLibrary.Enabled = idle;
+        autoMusic.Enabled = idle && approvedLibrary is not null;
+        playMusic.Enabled = idle && !muted && approvedLibrary is not null && musicOffer is not null;
         arm.Text = armed ? "Stop microphone" : "Start microphone";
         mute.Text = muted ? "Unmute" : "Mute";
         push.Enabled = available;
@@ -166,17 +181,17 @@ internal sealed class MainForm : Form
         record.Text = recording ? "Stop recording" : "Start recording";
         devices.Enabled = !listening && !recording && !transcribing;
         refresh.Enabled = devices.Enabled;
-        send.Enabled = !sending && !recording && !transcribing && !listening;
-        connect.Enabled = !sending && !listening;
+        send.Enabled = !playingMusic && !sending && !recording && !transcribing && !listening;
+        connect.Enabled = !playingMusic && !sending && !listening;
         discard.Enabled = !sending && pending is not null;
         token.Enabled = !sending && pending is null && !listening;
         command.ReadOnly = sending || pending is not null || listening;
-        tray.Text = speakingCancellation is not null ? "Serendipity - SPEAKING" : muted ? "Serendipity - muted" : listening ? "Serendipity - LOCAL WAKE LISTENING" : recording ? "Serendipity - RECORDING" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
+        tray.Text = playingMusic ? "Serendipity - MUSIC PLAYBACK" : speakingCancellation is not null ? "Serendipity - SPEAKING" : muted ? "Serendipity - muted" : listening ? "Serendipity - LOCAL WAKE LISTENING" : recording ? "Serendipity - RECORDING" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
     }
 
     private void BeginCapture()
     {
-        if (!armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         try
         {
             capture = new MicrophoneCapture(device.Index);
@@ -198,6 +213,7 @@ internal sealed class MainForm : Form
     {
         generation++;
         speakingCancellation?.Cancel();
+        musicCancellation?.Cancel();
         wakeNoticeTimer.Stop();
         listener?.Stop();
         StopCapture(true);
@@ -208,7 +224,8 @@ internal sealed class MainForm : Form
     {
         generation++;
         speakingCancellation?.Cancel();
-        speechState.Text = "Speech/automatic rearm stopped.";
+        musicCancellation?.Cancel();
+        speechState.Text = "Speech/music/automatic rearm stopped.";
         UpdateControls();
     }
 
@@ -255,7 +272,7 @@ internal sealed class MainForm : Form
 
     private void BeginWake()
     {
-        if (!armed || muted || listener is not null || capture is not null || transcribing || sending ||
+        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending ||
             pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         bool autoRoute = routeWake.Checked;
         if (autoRoute && (token.Text.Length < 32 || token.Text.Any(char.IsWhiteSpace)))
@@ -317,6 +334,43 @@ internal sealed class MainForm : Form
         else micState.Text = "Wake command captured. Review and send.";
     }
 
+    private void ApproveLibrary()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Select the same local music folder configured in the runtime" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        approvedLibrary = dialog.SelectedPath;
+        musicOffer = null;
+        autoMusic.Checked = false;
+        musicState.Text = "Folder selected. Request a track.";
+        UpdateControls();
+    }
+
+    private async Task PlayMatchedMusic()
+    {
+        if (musicCancellation is not null || muted || sending || listener is not null || capture is not null ||
+            transcribing || speakingCancellation is not null || approvedLibrary is null || musicOffer is not MusicOffer offer) return;
+        musicOffer = null; // Consume once; a fresh command is required to play again.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        musicCancellation = stop;
+        generation++;
+        musicState.Text = "Opening matched audio...";
+        UpdateControls();
+        try
+        {
+            bool completed = await musicPlayer.PlayAsync(approvedLibrary, offer, stop.Token,
+                () => musicState.Text = "Playing " + offer.Title);
+            if (!exiting && !IsDisposed) musicState.Text = completed ? "Playback ended" : "Playback stopped";
+        }
+        catch (OperationCanceledException) { if (!exiting && !IsDisposed) musicState.Text = "Playback stopped"; }
+        catch { if (!exiting && !IsDisposed) musicState.Text = "Track unavailable, unsafe path or unsupported audio. Check the approved folder."; }
+        finally
+        {
+            // No automatic rearm after music; explicitly start listening again.
+            musicCancellation = null;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+    }
+
     private async Task CheckConnection()
     {
         if (sending) return;
@@ -334,7 +388,8 @@ internal sealed class MainForm : Form
 
     private async Task Send(bool fromWake = false)
     {
-        if (sending || listener is not null || capture is not null || transcribing) return;
+        if (musicCancellation is not null || sending || listener is not null || capture is not null || transcribing) return;
+        musicOffer = null;
         int turnGeneration = generation;
         bool wantsRepeat = fromWake && repeatWake.Checked && routeWake.Checked && speakReplies.Checked;
         VoiceReply? receipt = null;
@@ -355,6 +410,7 @@ internal sealed class MainForm : Form
             pending = null; pendingBoot = null;
             if (exiting || IsDisposed) return;
             receipt = reply;
+            if (reply.BlockedReason is null && reply.RequiresConfirmation) musicOffer = reply.Music;
             response.Text = (reply.RequiresConfirmation ? "REVIEW REQUIRED\r\n" : "") +
                 (reply.BlockedReason is null ? "" : "BLOCKED: " + reply.BlockedReason + "\r\n") +
                 reply.SpokenText + "\r\n\r\n" + reply.TranscriptText;
@@ -399,7 +455,9 @@ internal sealed class MainForm : Form
             if (!exiting && !IsDisposed)
             {
                 UpdateControls();
-                if (SpeechTurn.CanRearm(receipt, playbackFinished, wantsRepeat, armed, muted, turnGeneration == generation))
+                if (musicOffer is not null && autoMusic.Checked && !muted && turnGeneration == generation)
+                    await PlayMatchedMusic();
+                else if (musicOffer is null && SpeechTurn.CanRearm(receipt, playbackFinished, wantsRepeat, armed, muted, turnGeneration == generation))
                     BeginWake();
             }
         }

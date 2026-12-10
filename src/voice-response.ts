@@ -3,6 +3,8 @@ import type { SerendipityCommand } from './commands.js'
 
 export type VoiceAdapterName = 'router' | VoiceDomain
 
+export type MusicOffer = { title: string; relativePath: string; libraryRoot: string }
+
 export type VoiceResponse = {
   request: SerendipityVoiceRequest
   adapter: VoiceAdapterName
@@ -12,6 +14,7 @@ export type VoiceResponse = {
   blockedReason?: string
   /** Structured front-end command, published to the relay bus when present. */
   command?: SerendipityCommand
+  music?: MusicOffer
 }
 
 export function makeVoiceResponse(input: {
@@ -33,6 +36,7 @@ export function makeVoiceResponse(input: {
 
   if (input.blockedReason) response.blockedReason = input.blockedReason
   if (input.command) response.command = input.command
+  if (input.music) response.music = input.music
 
   return response
 }

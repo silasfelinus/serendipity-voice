@@ -48,6 +48,22 @@ turn-taking with a new wake phrase for each turn, not persistent chat memory.
 Physical speaker/microphone and echo behavior need t-022 hardware verification;
 optional output device routing is t-023.
 
+## Local music playback
+
+Set SERENDIPITY_ENABLE_MUSIC=true and SERENDIPITY_MUSIC_LIBRARY_ROOT to a
+local directory on the Windows runtime machine. In the desktop client choose
+Approve music folder and select that same directory. Request a specific track
+(e.g. Serendipity: play robot fox anthem). A complete, unique match becomes
+a one-use playback offer; click Play matched track or opt in to Auto-play
+matching music before requesting a track. No network stream or shell launch.
+Local WAV/MP3/M4A/AAC/FLAC decoding depends on Windows installed codecs.
+The approved library and auto-play preference are session-only; linked folders,
+UNC paths, alternate streams, traversal and mismatched roots are refused.
+Playback starts at half volume on the default audio device. Stop audio / turn,
+mute, stop microphone or closing stops music. Wake and TTS are disabled during
+music; explicitly restart listening afterward. Ambiguous or truncated searches
+never auto-play. Actual sound and codecs remain Ferngrotto hardware tests.
+
 ## Build and private installation
 
 Run in Windows PowerShell after the .NET 10 SDK is available:
