@@ -60,6 +60,7 @@ function toMusicMatch(root: string, filePath: string): MusicMatch {
 function collectMatches(root: string, target: string): MusicMatch[] {
   const normalizedTarget = normalizeSearchText(target)
   const matches: MusicMatch[] = []
+  if (!normalizedTarget) return matches
   const stack = [root]
   let filesScanned = 0
 
@@ -75,6 +76,9 @@ function collectMatches(root: string, target: string): MusicMatch[] {
     }
 
     for (const entry of entries) {
+      filesScanned += 1
+      if (filesScanned > maxFilesScanned) break
+      if (entry.isSymbolicLink()) continue
       const entryPath = path.join(current, entry.name)
       if (entry.isDirectory()) {
         stack.push(entryPath)
@@ -82,7 +86,6 @@ function collectMatches(root: string, target: string): MusicMatch[] {
       }
 
       if (!entry.isFile() || !isAudioFile(entryPath)) continue
-      filesScanned += 1
 
       const match = toMusicMatch(root, entryPath)
       const haystack = normalizeSearchText(`${match.title} ${match.relativePath}`)
@@ -123,8 +126,8 @@ export function resolveMusicTarget(request: SerendipityVoiceRequest, config: Run
   return { target, rootLabel, status: 'multiple-matches', matches }
 }
 
-export function handleMusicRequest(request: SerendipityVoiceRequest): VoiceResponse {
-  const resolution = resolveMusicTarget(request)
+export function handleMusicRequest(request: SerendipityVoiceRequest, config: RuntimeConfig = loadRuntimeConfig()): VoiceResponse {
+  const resolution = resolveMusicTarget(request, config)
 
   if (resolution.status === 'feature-flag-disabled') {
     return makeVoiceResponse({

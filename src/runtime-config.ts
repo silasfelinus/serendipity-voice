@@ -9,6 +9,7 @@ export type RuntimeConfig = {
   enableChat: boolean
   enableMusic: boolean
   enableProjectWork: boolean
+  enableDreamReads: boolean
   kindRobotsBaseUrl: string
   conductorRepo: string
   musicLibraryRoot?: string
@@ -49,6 +50,7 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
     enableChat: parseBoolean(env.SERENDIPITY_ENABLE_CHAT, false),
     enableMusic: parseBoolean(env.SERENDIPITY_ENABLE_MUSIC, false),
     enableProjectWork: parseBoolean(env.SERENDIPITY_ENABLE_PROJECT_WORK, false),
+    enableDreamReads: parseBoolean(env.SERENDIPITY_ENABLE_DREAM_READS, false),
     kindRobotsBaseUrl: env.SERENDIPITY_KIND_ROBOTS_BASE_URL?.trim() || 'http://localhost:3000',
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
     artSubmitMode: parseArtSubmitMode(env.SERENDIPITY_ART_SUBMIT_MODE),

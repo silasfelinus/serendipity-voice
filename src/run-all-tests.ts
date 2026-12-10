@@ -11,5 +11,6 @@ import './voice-bridge.test.js'
 
 await import('./local-server.test.js')
 await import('./project-http.test.js')
+await import('./dream-context.test.js')
 
 console.log('all tests imported successfully')
