@@ -39,40 +39,25 @@ export function handleProjectWorkRequest(request: SerendipityVoiceRequest): Voic
   })
 }
 
-// Enriches the draft ack with real Conductor roadmap state (goal, next ready
-// task, pending human gates) once fetchProjectWorkStatus() has read it. Still
-// draft-only: it only speaks/transcribes suggested Todo lines, it never posts
-// to /api/todos, sets approved_by_human, or edits roadmap YAML.
-export function composeProjectWorkResult(request: SerendipityVoiceRequest, status: ProjectWorkStatus): VoiceResponse {
-  const goalLine = status.goal ? ` Goal: ${status.goal}` : ''
-  const nextLine = status.nextReadyTask
-    ? `Next ready task: ${status.nextReadyTask.title}.`
-    : 'No task is currently ready.'
-  const gateCount = status.pendingHumanGates.length
-  const gateLine =
-    gateCount > 0 ? ` ${gateCount} task${gateCount === 1 ? '' : 's'} ${gateCount === 1 ? 'needs' : 'need'} your approval.` : ''
-
-  const spokenText = `For ${status.projectSlug}: ${nextLine}${gateLine}`
-
-  const gateList = status.pendingHumanGates.map((t) => `- ${t.id}: ${t.title} (${t.status})`).join('\n')
-  const todoList = status.draftTodos.map((t) => `- [${t.category}] ${t.title}`).join('\n')
-
-  const transcriptText = [
-    `Project work status for ${status.projectSlug}`,
-    goalLine.trim(),
-    nextLine,
-    gateCount > 0 ? `Pending human gates:\n${gateList}` : 'No pending human gates.',
-    status.draftTodos.length > 0 ? `Drafted Todos (not posted):\n${todoList}` : 'No Todos drafted.',
-    'No roadmap YAML was changed. No Todo was posted to Kind Robots.',
-  ]
-    .filter(Boolean)
-    .join('\n')
-
+// Public projection reads cannot certify whether a reported ready task is ungated.
+export function composeProjectWorkResult(request: SerendipityVoiceRequest, status: ProjectWorkStatus, draft = false): VoiceResponse {
+  const goal = status.goal ? `Goal: ${status.goal}` : 'Goal unavailable.'
+  const next = status.nextReadyTask
+    ? `Next reported ready task: ${status.nextReadyTask.title}.`
+    : 'No ready task is reported.'
+  const freshness = `Projection synced ${status.syncedAt}; source ${status.sourceCommitSha}.`
+  const spokenText = `For ${status.projectSlug}: ${goal} ${next} Gate details are unavailable in this public view.`
   return makeVoiceResponse({
     request,
     adapter: 'project',
     spokenText,
-    transcriptText,
-    requiresConfirmation: true,
+    transcriptText: [
+      spokenText,
+      typeof status.progress === 'number' ? `Reported progress: ${status.progress}%.` : '',
+      freshness,
+      draft ? `Local draft (not posted): ${request.userIntent}` : '',
+      'No roadmap or Todo was changed. Check authenticated Conductor for approvals.',
+    ].filter(Boolean).join('\n'),
+    requiresConfirmation: draft,
   })
 }

@@ -24,3 +24,9 @@ The HTTP boundary is draft-only until scoped real adapters and confirmed
 task writes are implemented. Replay protection is bounded and in-memory,
 not durable write idempotency. No microphone capture or audio playback yet.
 See RUNTIME.md for the migration boundary.
+
+Optional project reads: set SERENDIPITY_ENABLE_PROJECT_WORK=true and configure
+SERENDIPITY_KIND_ROBOTS_BASE_URL to the intended HTTPS Kind Robots instance (or
+local HTTP). Requests use the public commit-stamped projection without sending
+any service credential. Readouts include sync/source evidence and never claim
+that redacted gates are cleared. Drafts remain local; chat/art writes remain disabled.
