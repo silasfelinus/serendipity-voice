@@ -77,6 +77,52 @@ using (var segmenter = new SpeechSegmenter())
 }
 Console.WriteLine("Wake phrase and synthetic PCM segmentation checks passed.");
 
+// Speech is derived only from a validated receipt; full transcript is not spoken.
+var speaker = new FakeSpeechOutput();
+var accepted = new VoiceReply("The project is ready.", "Private long transcript", false, null);
+Check(await SpeechTurn.SpeakReceiptAsync(speaker, "Test voice", accepted, CancellationToken.None), "typed receipt spoken");
+Check(speaker.Text == "The project is ready.", "only spoken reply");
+var spokenCommand = new WakePhrase().Accept(new("Serendipity, what is next", .95f), 1000, 2000);
+Check(spokenCommand.Outcome == WakeOutcome.Command, "spoken route fixture");
+var voiceEnvelope = CommandEnvelope.Create(spokenCommand.Command!);
+var voiceReceipt = await client.SendAsync(token, voiceEnvelope);
+Check(await SpeechTurn.SpeakReceiptAsync(speaker, "Test voice", voiceReceipt, CancellationToken.None), "spoken receipt routed then spoken");
+Check(speaker.Text!.StartsWith("Review required."), "review status audible");
+Check(SpeechTurn.TextFor(new("I can't do that", "", true, "gate")).StartsWith("Blocked."), "blocked status audible");
+Check(SpeechTurn.TextFor(new(new string('x', 1000), "", false, null)).Length <= SpeechTurn.MaxSpokenCharacters, "bounded speech");
+using (var canceled = new CancellationTokenSource())
+{
+    canceled.Cancel();
+    int count = speaker.Calls;
+    Check(!await SpeechTurn.SpeakReceiptAsync(speaker, "Test voice", accepted, canceled.Token), "canceled playback skipped");
+    Check(speaker.Calls == count, "no playback call after cancel");
+}
+speaker.Finish = false;
+Check(!await SpeechTurn.SpeakReceiptAsync(speaker, "Test voice", accepted, CancellationToken.None), "interrupted speech not success");
+Check(SpeechTurn.CanRearm(accepted, true, true, true, false, true), "completed response may rearm");
+Check(!SpeechTurn.CanRearm(accepted, false, true, true, false, true), "no rearm before playback completion");
+Check(!SpeechTurn.CanRearm(accepted, true, true, true, true, true), "muted does not rearm");
+Check(!SpeechTurn.CanRearm(accepted, true, true, true, false, false), "stopped generation does not rearm");
+Check(!SpeechTurn.CanRearm(accepted, true, false, true, false, true), "rearm opt-in");
+Check(!SpeechTurn.CanRearm(voiceReceipt, true, true, true, false, true), "review stops conversational rearm");
+Check(!SpeechTurn.CanRearm(null, true, true, true, false, true), "no receipt means no rearm");
+Check(!SpeechTurn.CanRearm(new("blocked", "", false, "gate"), true, true, true, false, true), "blocked receipt stops rearm");
+Console.WriteLine("Speech output receipt and turn-taking contract checks passed.");
+
+sealed class FakeSpeechOutput : ISpeechOutput
+{
+    public bool Finish { get; set; } = true;
+    public int Calls { get; private set; }
+    public string? Text { get; private set; }
+    public IReadOnlyList<string> Voices() => ["Test voice"];
+    public Task<bool> SpeakAsync(string voice, string text, CancellationToken cancel)
+    {
+        Calls++;
+        Text = text;
+        return Task.FromResult(Finish && !cancel.IsCancellationRequested);
+    }
+}
+
 sealed class FakeHandler : HttpMessageHandler
 {
     public List<(string Uri, string? Authorization, string? Body)> Calls { get; } = [];

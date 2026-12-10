@@ -28,6 +28,26 @@ command envelope, retains the same request ID on ambiguous failure, and refuses
 automatic replay after a runtime restart or timeout. No KR admin token, credential
 persistence, cloud transcription, PM2 changes or audio publication.
 
+## Spoken replies and turn-taking (t-017)
+
+Enable Speak replies and select an installed Windows voice. Audio uses the
+Windows default output device and local SAPI; speech is off by default to
+avoid unexpected private audio on shared speakers. Only the receipt's spoken
+text is read (480-character limit); the complete text stays in the transcript.
+Review-required and blocked receipts have an audible status. Stop speech / turn
+cancels playback and rearm, including from the tray. No response is spoken
+when the request has no confirmed runtime receipt.
+
+To keep listening between commands, explicitly enable both automatic routing
+and Listen again after reply. The selected microphone is closed while the
+request runs, while speech plays, and for a one-second quiet interval. It
+reopens only after a successful playback and a receipt that needs no review.
+Mute, stop, closing, missing voice, playback failure, cancellation, offline
+runtime and review/blocked outcomes all prevent automatic rearm. This is
+turn-taking with a new wake phrase for each turn, not persistent chat memory.
+Physical speaker/microphone and echo behavior need t-022 hardware verification;
+optional output device routing is t-023.
+
 ## Build and private installation
 
 Run in Windows PowerShell after the .NET 10 SDK is available:
