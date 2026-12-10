@@ -116,14 +116,13 @@ export function resolveMusicTarget(request: SerendipityVoiceRequest, config: Run
   }
 
   let root: string
-  try { root = fs.realpathSync(config.musicLibraryRoot) } catch {
+  try {
+    root = fs.realpathSync(config.musicLibraryRoot)
+    if (!fs.statSync(root).isDirectory()) return { target, status: 'missing-library-root' }
+  } catch {
     return { target, status: 'missing-library-root' }
   }
   const rootLabel = getRootLabel(root)
-
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-    return { target, status: 'missing-library-root' }
-  }
 
   const { matches, complete } = collectMatches(root, target)
   const [firstMatch] = matches
@@ -185,8 +184,10 @@ export function handleMusicRequest(request: SerendipityVoiceRequest, config: Run
   return makeVoiceResponse({
     request,
     adapter: 'music',
-    spokenText: `I found ${resolution.match.title}. Ready for playback in the Windows app.`,
-    music: { title: resolution.match.title, relativePath: resolution.match.relativePath, libraryRoot: resolution.libraryRoot },
+    spokenText: `I found ${resolution.match.title}. ${['.wav', '.mp3', '.m4a', '.aac', '.flac'].includes(resolution.match.extension) ? 'Ready for playback in the Windows app.' : 'This format is not supported by the Windows player.'}`,
+    ...(['.wav', '.mp3', '.m4a', '.aac', '.flac'].includes(resolution.match.extension)
+      ? { music: { title: resolution.match.title, relativePath: resolution.match.relativePath, libraryRoot: resolution.libraryRoot } }
+      : {}),
     transcriptText: `Music request\nTarget: ${resolution.target}\nStatus: ${resolution.status}\nLibrary: ${resolution.rootLabel}\nTrack: ${resolution.match.title}\nPlanned local path: ${resolution.match.relativePath}\nNo playback process was launched by this adapter. Confirm in the Windows app.`,
     requiresConfirmation: true,
   })

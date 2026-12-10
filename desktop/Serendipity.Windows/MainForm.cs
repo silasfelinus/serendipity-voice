@@ -214,6 +214,7 @@ internal sealed class MainForm : Form
         generation++;
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
+        musicOffer = null;
         wakeNoticeTimer.Stop();
         listener?.Stop();
         StopCapture(true);
@@ -225,6 +226,7 @@ internal sealed class MainForm : Form
         generation++;
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
+        musicOffer = null;
         speechState.Text = "Speech/music/automatic rearm stopped.";
         UpdateControls();
     }

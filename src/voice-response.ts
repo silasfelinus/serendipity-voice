@@ -25,6 +25,7 @@ export function makeVoiceResponse(input: {
   requiresConfirmation?: boolean
   blockedReason?: string
   command?: SerendipityCommand
+  music?: MusicOffer
 }): VoiceResponse {
   const response: VoiceResponse = {
     request: input.request,

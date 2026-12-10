@@ -73,6 +73,8 @@ public sealed class MusicPlayback
             try { output.Stop(); } catch (Exception error) { completed.TrySetException(error); }
         });
         started();
-        return await completed.Task && !cancel.IsCancellationRequested;
+        // A lost driver callback must not leave playback controls stuck forever.
+        var maxWait = reader.TotalTime + TimeSpan.FromSeconds(30);
+        return await completed.Task.WaitAsync(maxWait) && !cancel.IsCancellationRequested;
     }
 }
