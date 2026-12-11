@@ -51,30 +51,15 @@ public static class MusicPath
 
 public sealed class MusicPlayback
 {
-    public async Task<bool> PlayAsync(string approvedRoot, MusicOffer offer, CancellationToken cancel, Action started)
+    public Task<bool> PlayAsync(string approvedRoot, MusicOffer offer, CancellationToken cancel, Action started)
+        => PlayAsync(approvedRoot, offer, AudioDestination.LocalDefault, 50, cancel, started);
+
+    public async Task<bool> PlayAsync(string approvedRoot, MusicOffer offer,
+        AudioDestination destination, int volume, CancellationToken cancel, Action started)
     {
         cancel.ThrowIfCancellationRequested();
         var file = MusicPath.Resolve(approvedRoot, offer);
-        // No shell, URL, external player or process. Windows decoder availability varies.
         using var reader = new AudioFileReader(file);
-        using var output = new WaveOutEvent();
-        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        output.PlaybackStopped += (_, args) =>
-        {
-            if (args.Exception is not null) completed.TrySetException(args.Exception);
-            else completed.TrySetResult(!cancel.IsCancellationRequested);
-        };
-        output.Init(reader);
-        output.Volume = 0.5f;
-        cancel.ThrowIfCancellationRequested();
-        output.Play();
-        using var registration = cancel.Register(() =>
-        {
-            try { output.Stop(); } catch (Exception error) { completed.TrySetException(error); }
-        });
-        started();
-        // A lost driver callback must not leave playback controls stuck forever.
-        var maxWait = reader.TotalTime + TimeSpan.FromSeconds(30);
-        return await completed.Task.WaitAsync(maxWait) && !cancel.IsCancellationRequested;
+        return await LocalAudioOutput.PlayAsync(reader, reader.TotalTime, destination, volume, cancel, started);
     }
 }
