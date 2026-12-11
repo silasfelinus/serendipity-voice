@@ -137,6 +137,66 @@ try
 finally { Directory.Delete(library, true); }
 Console.WriteLine("Music library path safety checks passed.");
 
+// Account-private agent queue uses a separate, fixed HTTPS endpoint and never the relay.
+const string sessionJwt = "fixture.header.signature";
+var queueHandler = new QueueHandler();
+using (var queue = new AgentQueueClient(queueHandler))
+{
+    try { await queue.ConnectAsync("local-client-secret"); throw new Exception("non-JWT accepted"); }
+    catch (ArgumentException) { }
+    Check(queueHandler.Calls.Count == 0, "invalid session not sent");
+    var snapshot = await queue.ConnectAsync(sessionJwt);
+    Check(queue.AccountId == 17 && snapshot.Count == 2, "account binding from server receipt");
+    Check(AgentQueueTurn.IsQueueRead("Serendipity: show agent queue"), "private queue intent");
+    Check(AgentQueueTurn.IsQueueRead("what are my open tasks?"), "spoken status question");
+    Check(!AgentQueueTurn.IsQueueRead("create a task for slime city"), "not a write");
+    Check(!AgentQueueTurn.IsQueueRead("show agent queue and delete everything"), "no compound guess");
+    var queueReply = AgentQueueTurn.Reply(await queue.RefreshAsync());
+    Check(queueReply.TranscriptText.Contains("#81 [HIGH] Fix layout") &&
+        !queueReply.SpokenText.Contains("Fix layout"), "private titles not spoken");
+    Check(queueHandler.Calls.All(c => c.Uri == "https://kindrobots.org/api/serendipity/todos" &&
+        c.Method == HttpMethod.Get && c.Auth == "Bearer " + sessionJwt), "fixed private GET only");
+    queueHandler.UserId = 18;
+    try { await queue.RefreshAsync(); throw new Exception("wrong account accepted"); }
+    catch (InvalidDataException) { }
+    Check(queue.AccountId is null, "mismatch disconnects");
+    queueHandler.UserId = 17;
+    await queue.ConnectAsync(sessionJwt);
+    queueHandler.Status = HttpStatusCode.Unauthorized;
+    try { await queue.RefreshAsync(); throw new Exception("expired account accepted"); }
+    catch (AgentQueueAuthException) { }
+    Check(queue.AccountId is null, "expired session disconnected");
+    queueHandler.Status = HttpStatusCode.OK;
+    queueHandler.BadCount = true;
+    try { await queue.ConnectAsync(sessionJwt); throw new Exception("invalid receipt accepted"); }
+    catch (InvalidDataException) { }
+    Check(queue.AccountId is null, "bad receipt not connected");
+}
+Console.WriteLine("Private agent queue account and routing checks passed.");
+
+sealed class QueueHandler : HttpMessageHandler
+{
+    public int UserId { get; set; } = 17;
+    public bool BadCount { get; set; }
+    public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    public List<(string Uri, HttpMethod Method, string? Auth)> Calls { get; } = [];
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        Calls.Add((request.RequestUri!.AbsoluteUri, request.Method, request.Headers.Authorization?.ToString()));
+        var body = JsonSerializer.Serialize(new { success = true, data = new {
+            userId = UserId, count = BadCount ? 7 : 2,
+            todos = new[] {
+                new { id = 81, title = "Fix layout", priority = "HIGH", dueDate = (string?)null, projectId = 4 },
+                new { id = 80, title = "Improve tutorial", priority = "NORMAL", dueDate = (string?)null, projectId = 4 }
+            }
+        }});
+        return Task.FromResult(new HttpResponseMessage(Status)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        });
+    }
+}
+
 sealed class FakeSpeechOutput : ISpeechOutput
 {
     public bool Finish { get; set; } = true;
