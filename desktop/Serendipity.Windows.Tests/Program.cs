@@ -174,6 +174,48 @@ using (var queue = new AgentQueueClient(queueHandler))
 }
 Console.WriteLine("Private agent queue account and routing checks passed.");
 
+
+Check(AgentQueueTurn.DelegateDraft("Serendipity: delegate Improve the tutorial")?.Description == "Improve the tutorial", "delegate intent");
+Check(AgentQueueTurn.DelegateDraft("play music") is null, "non-delegate remains local");
+using (var dispatchClient = new AgentQueueClient(new DispatchHandler()))
+{
+    var snapshot = await dispatchClient.ConnectAsync(sessionJwt);
+    Check(snapshot.DispatchEnabled && dispatchClient.DispatchEnabled, "server dispatch availability");
+    var batch = new AgentBatch(Guid.NewGuid(), true, [new AgentDraft("Fix layout", "Keep cards visible")]);
+    var first = await dispatchClient.SubmitAsync(batch);
+    var retry = await dispatchClient.SubmitAsync(batch);
+    Check(first.RequestId == batch.RequestId && first.Todos[0].Id == retry.Todos[0].Id && retry.Deduplicated, "same work order recovered");
+    try { await dispatchClient.SubmitAsync(batch with { Confirmed = false }); throw new Exception("unconfirmed accepted"); }
+    catch (ArgumentException) { }
+}
+Console.WriteLine("Private delegation and submission receipt checks passed.");
+
+sealed class DispatchHandler : HttpMessageHandler
+{
+    private string? previous;
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        string body;
+        if (request.Method == HttpMethod.Get)
+            body = """{"success":true,"data":{"userId":17,"count":0,"todos":[],"dispatchEnabled":true}}""";
+        else
+        {
+            if (request.RequestUri!.AbsoluteUri != "https://kindrobots.org/api/serendipity/todos" ||
+                request.Headers.Authorization?.ToString() != "Bearer fixture.header.signature")
+                throw new Exception("Wrong private request destination.");
+            var payload = await request.Content!.ReadAsStringAsync(cancel);
+            if (previous is not null && payload != previous) throw new Exception("Retry body changed.");
+            using var json = JsonDocument.Parse(payload);
+            var id = json.RootElement.GetProperty("requestId").GetGuid();
+            body = JsonSerializer.Serialize(new { success = true, data = new {
+                userId = 17, requestId = id, todos = new[] { new { id = 91, status = "OPEN" } }, deduplicated = previous is not null
+            }});
+            previous = payload;
+        }
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+}
+
 sealed class QueueHandler : HttpMessageHandler
 {
     public int UserId { get; set; } = 17;
