@@ -83,5 +83,48 @@ public sealed class ProtocolClient : IDisposable
         return reply;
     }
 
+    private static ListenerGrant CheckGrant(ListenerGrant grant)
+    {
+        if (grant.LeaseId == Guid.Empty || grant.Source != "windows" ||
+            string.IsNullOrWhiteSpace(grant.BootId))
+            throw new InvalidDataException("Invalid microphone lease receipt.");
+        _ = ListeningSession.SafeDeadline(0, grant.RemainingMs);
+        return grant;
+    }
+
+    public async Task<ListenerGrant> AcquireListeningAsync(string token, Guid clientId, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/listening/acquire", token);
+        request.Content = JsonContent.Create(new { clientId, source = "windows" });
+        return CheckGrant(await Read<ListenerGrant>(request, cancel));
+    }
+
+    public async Task<ListenerGrant> RenewListeningAsync(string token, ListenerIdentity identity, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/listening/renew", token);
+        request.Content = JsonContent.Create(identity);
+        return CheckGrant(await Read<ListenerGrant>(request, cancel));
+    }
+
+    public async Task ReleaseListeningAsync(string token, ListenerIdentity identity, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/listening/release", token);
+        request.Content = JsonContent.Create(identity);
+        using var response = await http.SendAsync(request, cancel);
+        if (!response.IsSuccessStatusCode) throw new LocalProtocolException(response.StatusCode);
+    }
+
+    public async Task<VoiceReply> SendListeningAsync(string token, ListenerIdentity identity,
+        CommandEnvelope envelope, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/listening/command", token);
+        request.Content = JsonContent.Create(new { identity.ClientId, identity.Source, identity.LeaseId,
+            envelope.Text, envelope.RequestId, envelope.CreatedAt });
+        var reply = await Read<VoiceReply>(request, cancel);
+        if (reply.SpokenText is null || reply.TranscriptText is null)
+            throw new InvalidDataException("Invalid speech command receipt.");
+        return reply;
+    }
+
     public void Dispose() => http.Dispose();
 }

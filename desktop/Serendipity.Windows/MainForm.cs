@@ -56,6 +56,10 @@ internal sealed class MainForm : Form
     private MusicOffer? musicOffer;
     private CancellationTokenSource? musicCancellation;
     private WakeListener? listener;
+    private ListeningSession? microphoneLease;
+    private CancellationTokenSource? microphoneOpening;
+    private bool openingCapture;
+    private bool releasingMicrophone;
     private MicrophoneCapture? capture;
     private bool armed, muted, transcribing, sending, exiting;
     private int generation;
@@ -114,16 +118,16 @@ internal sealed class MainForm : Form
         push.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) StopCapture(false); };
         push.KeyDown += (_, e) => { if (e.KeyCode == Keys.Space) { e.SuppressKeyPress = true; BeginCapture(); } };
         push.KeyUp += (_, e) => { if (e.KeyCode == Keys.Space) { e.SuppressKeyPress = true; StopCapture(false); } };
-        record.Click += (_, _) => { if (capture is null) BeginCapture(); else StopCapture(false); };
+        record.Click += (_, _) => { if (capture is null && microphoneOpening is null) BeginCapture(); else StopCapture(false); };
         recordingTimer.Tick += (_, _) => StopCapture(false);
-        wake.Click += (_, _) => { if (listener is not null) CancelCapture(); else BeginWake(); };
+        wake.Click += (_, _) => { if (listener is not null || microphoneOpening is not null) CancelCapture(); else BeginWake(); };
         wakeNoticeTimer.Tick += (_, _) =>
         {
             wakeNoticeTimer.Stop();
             if (listener is not null && !muted && armed)
                 micState.Text = "Listening locally for Serendipity.";
         };
-        Deactivate += (_, _) => { if (capture is not null) CancelCapture(); };
+        Deactivate += (_, _) => { if (capture is not null || (microphoneOpening is not null && openingCapture)) CancelCapture(); };
         connect.Click += async (_, _) => await CheckConnection();
         accountConnect.Click += async (_, _) => await ConnectAccount();
         accountDisconnect.Click += (_, _) => DisconnectAccount();
@@ -217,11 +221,11 @@ internal sealed class MainForm : Form
         bool recording = capture is not null;
         bool listening = listener is not null;
         bool playingMusic = musicCancellation is not null;
-        bool available = pendingDispatch is null && !playingMusic && armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
-        wake.Text = listening ? "Stop wake listening" : "Listen for Serendipity";
-        wake.Enabled = listening || (available && !recording);
-        routeWake.Enabled = !listening && !recording && !transcribing && !sending;
-        bool idle = !playingMusic && !listening && !recording && !transcribing && !sending;
+        bool available = microphoneOpening is null && !releasingMicrophone && microphoneLease is null && pendingDispatch is null && !playingMusic && armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
+        wake.Text = listening || (microphoneOpening is not null && !openingCapture) ? "Stop wake listening" : "Listen for Serendipity";
+        wake.Enabled = listening || (microphoneOpening is not null && !openingCapture) || (available && !recording);
+        routeWake.Enabled = microphoneOpening is null && !releasingMicrophone && microphoneLease is null && !listening && !recording && !transcribing && !sending;
+        bool idle = microphoneOpening is null && !releasingMicrophone && microphoneLease is null && !playingMusic && !listening && !recording && !transcribing && !sending;
         accountConnect.Enabled = idle && pending is null && (pendingDispatch is null || agentQueue.AccountId is null);
         submitWork.Enabled = idle && pending is null && agentQueue.AccountId is not null &&
             (pendingDispatch is not null || (delegation is not null && agentQueue.DispatchEnabled));
@@ -243,34 +247,90 @@ internal sealed class MainForm : Form
         arm.Text = armed ? "Stop microphone" : "Start microphone";
         mute.Text = muted ? "Unmute" : "Mute";
         push.Enabled = available;
-        record.Enabled = available || recording;
-        record.Text = recording ? "Stop recording" : "Start recording";
-        devices.Enabled = !listening && !recording && !transcribing;
+        record.Enabled = available || recording || (microphoneOpening is not null && openingCapture);
+        record.Text = recording || (microphoneOpening is not null && openingCapture) ? "Stop recording" : "Start recording";
+        devices.Enabled = microphoneOpening is null && microphoneLease is null && !releasingMicrophone && !listening && !recording && !transcribing;
         refresh.Enabled = devices.Enabled;
-        send.Enabled = pendingDispatch is null && !playingMusic && !sending && !recording && !transcribing && !listening;
-        connect.Enabled = !playingMusic && !sending && !listening;
+        send.Enabled = microphoneOpening is null && !releasingMicrophone && microphoneLease is null && pendingDispatch is null && !playingMusic && !sending && !recording && !transcribing && !listening;
+        connect.Enabled = idle;
         discard.Enabled = !sending && pending is not null;
-        token.Enabled = !sending && pending is null && !listening;
+        token.Enabled = microphoneOpening is null && microphoneLease is null && !releasingMicrophone && !sending && pending is null && !listening;
         command.ReadOnly = sending || pending is not null || pendingDispatch is not null || listening;
         tray.Text = playingMusic ? "Serendipity - MUSIC PLAYBACK" : speakingCancellation is not null ? "Serendipity - SPEAKING" : muted ? "Serendipity - muted" : listening ? "Serendipity - LOCAL WAKE LISTENING" : recording ? "Serendipity - RECORDING" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
     }
 
-    private void BeginCapture()
+    private async Task<ListeningSession?> OpenMicrophone(bool forCapture)
     {
-        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || pendingDispatch is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        if (microphoneLease is not null || microphoneOpening is not null || releasingMicrophone) return null;
+        int turn = generation;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        microphoneOpening = cancel;
+        openingCapture = forCapture;
+        micState.Text = "Requesting exclusive microphone ownership...";
+        UpdateControls();
         try
         {
-            capture = new MicrophoneCapture(device.Index);
+            var lease = await ListeningSession.AcquireAsync(client, token.Text, cancel.Token);
+            if (exiting || IsDisposed || cancel.IsCancellationRequested || turn != generation || muted || !armed)
+            {
+                await lease.EndAsync();
+                return null;
+            }
+            microphoneLease = lease;
+            return lease;
+        }
+        catch (LocalProtocolException error) when (error.Status == HttpStatusCode.Conflict)
+        {
+            if (!exiting && !IsDisposed && turn == generation)
+                micState.Text = "Another microphone is listening. Pause the browser listener first.";
+        }
+        catch
+        {
+            if (!exiting && !IsDisposed && turn == generation)
+                micState.Text = "Microphone ownership unavailable. Connect the relay or use typed input.";
+        }
+        finally
+        {
+            microphoneOpening = null;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+        return null;
+    }
+
+    private async Task ReleaseMicrophone(ListeningSession lease)
+    {
+        if (!ReferenceEquals(microphoneLease, lease) || releasingMicrophone) return;
+        releasingMicrophone = true;
+        if (!exiting && !IsDisposed) UpdateControls();
+        try { await lease.EndAsync(); }
+        finally
+        {
+            microphoneLease = null;
+            releasingMicrophone = false;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+    }
+
+    private async void BeginCapture()
+    {
+        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || pendingDispatch is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        var lease = await OpenMicrophone(true);
+        if (lease is null) return;
+        try
+        {
+            if (!lease.Valid) throw new InvalidOperationException("Microphone ownership lost.");
+            capture = new MicrophoneCapture(device.Index, () => lease.Valid);
             recordingTimer.Start();
             micState.Text = "RECORDING - release or stop (20 second limit)";
             UpdateControls();
-            _ = ObserveCapture(capture, generation);
+            _ = ObserveCapture(capture, generation, lease);
         }
-        catch { micState.Text = "Microphone unavailable. Check permissions, device selection, and Windows privacy settings."; }
+        catch { micState.Text = "Microphone unavailable. Check permissions, device selection, and Windows privacy settings."; await ReleaseMicrophone(lease); }
     }
 
     private void StopCapture(bool discardAudio)
     {
+        if (microphoneOpening is not null && openingCapture) microphoneOpening.Cancel();
         recordingTimer.Stop();
         capture?.Stop(discardAudio);
     }
@@ -278,6 +338,7 @@ internal sealed class MainForm : Form
     private void CancelCapture()
     {
         generation++;
+        microphoneOpening?.Cancel();
         privateReadCancellation?.Cancel();
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
@@ -290,7 +351,7 @@ internal sealed class MainForm : Form
 
     private void StopTurn()
     {
-        generation++;
+        CancelCapture();
         privateReadCancellation?.Cancel();
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
@@ -304,20 +365,21 @@ internal sealed class MainForm : Form
         armed = false; CancelCapture(); UpdateControls();
     }
 
-    private async Task ObserveCapture(MicrophoneCapture active, int captureGeneration)
+    private async Task ObserveCapture(MicrophoneCapture active, int captureGeneration, ListeningSession lease)
     {
         byte[] audio = [];
+        using var leaseLoss = lease.Lost.Register(() => active.Stop(true));
         try
         {
             audio = await active.Completion;
             capture = null;
             recordingTimer.Stop();
-            if (audio.Length == 0 || captureGeneration != generation || !armed || muted || exiting) return;
+            if (!lease.Valid || audio.Length == 0 || captureGeneration != generation || !armed || muted || exiting) return;
             transcribing = true;
             micState.Text = "Recognizing locally...";
             UpdateControls();
             var text = await Task.Run(() => LocalSpeech.Transcribe(audio));
-            if (captureGeneration != generation || !armed || muted || exiting) return;
+            if (!lease.Valid || captureGeneration != generation || !armed || muted || exiting) return;
             if (string.IsNullOrWhiteSpace(text)) micState.Text = "No confident speech. Try again or type.";
             else
             {
@@ -335,23 +397,29 @@ internal sealed class MainForm : Form
         {
             Array.Clear(audio);
             active.Dispose();
+            if (!lease.Valid && !exiting && !IsDisposed) micState.Text = "Microphone ownership lost. Listening paused.";
+            leaseLoss.Dispose();
+            await ReleaseMicrophone(lease);
             transcribing = false;
             if (!IsDisposed && !exiting) { recordingTimer.Stop(); UpdateControls(); }
         }
     }
 
-    private void BeginWake()
+    private async void BeginWake()
     {
         if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending ||
             pending is not null || pendingDispatch is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         bool autoRoute = routeWake.Checked;
-        if (autoRoute && (token.Text.Length < 32 || token.Text.Any(char.IsWhiteSpace)))
+        if (token.Text.Length < 32 || token.Text.Any(char.IsWhiteSpace))
         {
-            micState.Text = "Enter the local credential before enabling automatic routing.";
+            micState.Text = "Enter the local credential before listening.";
             return;
         }
+        var lease = await OpenMicrophone(false);
+        if (lease is null) return;
         try
         {
+            if (!lease.Valid) throw new InvalidOperationException("Microphone ownership lost.");
             int listeningGeneration = ++generation;
             var progress = new Progress<string>(message =>
             {
@@ -360,48 +428,56 @@ internal sealed class MainForm : Form
                 wakeNoticeTimer.Stop();
                 if (message.StartsWith("Wake heard", StringComparison.Ordinal)) wakeNoticeTimer.Start();
             });
-            listener = new WakeListener(device.Index, progress);
+            listener = new WakeListener(device.Index, progress, () => lease.Valid);
             micState.Text = "Listening locally for Serendipity. Stop or mute at any time.";
             UpdateControls();
-            _ = ObserveWake(listener, listeningGeneration, autoRoute);
+            _ = ObserveWake(listener, listeningGeneration, autoRoute, lease);
         }
         catch
         {
             micState.Text = "Wake listening unavailable. Check microphone permissions or use typed input.";
+            await ReleaseMicrophone(lease);
             UpdateControls();
         }
     }
 
-    private async Task ObserveWake(WakeListener active, int listeningGeneration, bool autoRoute)
+    private async Task ObserveWake(WakeListener active, int listeningGeneration, bool autoRoute, ListeningSession lease)
     {
         string? recognized = null;
         bool failed = false;
-        try { recognized = await active.Completion; }
-        catch { failed = true; }
-        finally
+        using var leaseLoss = lease.Lost.Register(active.Stop);
+        try
         {
-            listener = null;
-            if (!exiting && !IsDisposed)
+            try { recognized = await active.Completion; }
+            catch { failed = true; }
+            finally
             {
-                wakeNoticeTimer.Stop();
-                UpdateControls();
+                listener = null;
+                leaseLoss.Dispose();
+                if (!exiting && !IsDisposed) { wakeNoticeTimer.Stop(); UpdateControls(); }
             }
+            if (exiting || IsDisposed || listeningGeneration != generation || !armed || muted) return;
+            if (!lease.Valid)
+            {
+                micState.Text = "Microphone ownership lost. Listening paused.";
+                return;
+            }
+            if (failed)
+            {
+                micState.Text = "Local recognition unavailable. Check the installed Windows speech language.";
+                return;
+            }
+            if (recognized is null)
+            {
+                micState.Text = "Wake listening stopped.";
+                return;
+            }
+            command.Text = recognized;
+            micState.Text = "Wake command captured. Microphone stopped.";
+            if (autoRoute) await Send(fromWake: true, speechLease: lease);
+            else micState.Text = "Wake command captured. Review and send.";
         }
-        if (exiting || IsDisposed || listeningGeneration != generation || !armed || muted) return;
-        if (failed)
-        {
-            micState.Text = "Local recognition unavailable. Check the installed Windows speech language.";
-            return;
-        }
-        if (recognized is null)
-        {
-            micState.Text = "Wake listening stopped.";
-            return;
-        }
-        command.Text = recognized;
-        micState.Text = "Wake command captured. Microphone stopped.";
-        if (autoRoute) await Send(fromWake: true);
-        else micState.Text = "Wake command captured. Review and send.";
+        finally { await ReleaseMicrophone(lease); }
     }
 
     private void ApproveLibrary()
@@ -584,9 +660,11 @@ internal sealed class MainForm : Form
         finally { sending = false; if (!exiting) UpdateControls(); }
     }
 
-    private async Task Send(bool fromWake = false)
+    private async Task Send(bool fromWake = false, ListeningSession? speechLease = null)
     {
         if (musicCancellation is not null || sending || listener is not null || capture is not null || transcribing) return;
+        if (fromWake && (speechLease is null || !speechLease.Valid)) return;
+        if (!fromWake && (microphoneOpening is not null || microphoneLease is not null || releasingMicrophone)) return;
         if (pendingDispatch is not null)
         {
             response.Text = "Resolve the pending agent request using Retry same agent request.";
@@ -626,10 +704,12 @@ internal sealed class MainForm : Form
                 }
                 pending ??= CommandEnvelope.Create(command.Text);
                 pendingBoot ??= health.BootId;
-                reply = await client.SendAsync(token.Text, pending, lifetime.Token);
+                reply = speechLease is null
+                    ? await client.SendAsync(token.Text, pending, lifetime.Token)
+                    : await speechLease.SendAsync(pending, lifetime.Token);
                 pending = null; pendingBoot = null;
             }
-            if (exiting || IsDisposed) return;
+            if (exiting || IsDisposed || (speechLease is not null && !speechLease.Valid)) return;
             receipt = reply;
             if (reply.BlockedReason is null && reply.RequiresConfirmation) musicOffer = reply.Music;
             response.Text = (reply.RequiresConfirmation ? "REVIEW REQUIRED\r\n" : "") +
@@ -671,17 +751,20 @@ internal sealed class MainForm : Form
         catch
         {
             if (!exiting && !IsDisposed)
-                response.Text = pending is null ? "Local runtime unavailable." : "No confirmed response. Retry retains the original request ID.";
+                response.Text = speechLease is not null ? "Speech routing unconfirmed. Do not repeat automatically; check the result before a new command." : pending is null ? "Local runtime unavailable." : "No confirmed response. Retry retains the original request ID.";
         }
         finally
         {
+            if (speechLease is not null && pending is not null) { pending = null; pendingBoot = null; }
+            bool mayRearm = speechLease?.Valid ?? true;
+            if (speechLease is not null) await ReleaseMicrophone(speechLease);
             sending = false;
             if (!exiting && !IsDisposed)
             {
                 UpdateControls();
                 if (musicOffer is not null && autoMusic.Checked && !muted && turnGeneration == generation)
                     await PlayMatchedMusic();
-                else if (musicOffer is null && SpeechTurn.CanRearm(receipt, playbackFinished, wantsRepeat, armed, muted, turnGeneration == generation))
+                else if (musicOffer is null && SpeechTurn.CanRearm(receipt, playbackFinished, wantsRepeat && mayRearm, armed, muted, turnGeneration == generation))
                     BeginWake();
             }
         }

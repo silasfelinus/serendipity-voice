@@ -19,6 +19,7 @@ public sealed class MicrophoneCapture : IDisposable
     private readonly MemoryStream audio = new();
     private readonly TaskCompletionSource<byte[]> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private WaveInEvent? wave;
+    private readonly Func<bool> ownsMicrophone;
     private bool discard;
     private bool finished;
     private int stopRequested;
@@ -30,8 +31,10 @@ public sealed class MicrophoneCapture : IDisposable
 
     public Task<byte[]> Completion => completion.Task;
 
-    public MicrophoneCapture(int index)
+    public MicrophoneCapture(int index, Func<bool>? ownsMicrophone = null)
     {
+        this.ownsMicrophone = ownsMicrophone ?? (() => true);
+        if (!this.ownsMicrophone()) throw new InvalidOperationException("Microphone ownership lost.");
         if (index < 0 || index >= WaveInEvent.DeviceCount)
             throw new ArgumentException("Select an available microphone.");
         var input = new WaveInEvent
@@ -54,6 +57,7 @@ public sealed class MicrophoneCapture : IDisposable
 
     private void OnData(object? sender, WaveInEventArgs e)
     {
+        if (!ownsMicrophone()) { Stop(true); return; }
         lock (gate)
         {
             if (discard || finished) return;
