@@ -12,6 +12,10 @@ internal sealed class MainForm : Form
     private readonly Label accountState = new() { Text = "Agent queue disconnected", AutoSize = true };
     private CancellationTokenSource? privateReadCancellation;
     private bool privateResponse;
+    private AgentBatch? pendingDispatch;
+    private int? dispatchOwner;
+    private AgentDraft? delegation;
+    private readonly Button submitWork = new() { Text = "Confirm agent work", AutoSize = true };
     private readonly CancellationTokenSource lifetime = new();
     private readonly NotifyIcon tray = new();
     private readonly System.Windows.Forms.Timer recordingTimer = new() { Interval = MicrophoneCapture.MaxSeconds * 1000 };
@@ -78,7 +82,7 @@ internal sealed class MainForm : Form
         layout.Controls.Add(devices, 0, 7);
         layout.Controls.Add(Row(micState, routeWake), 0, 8);
         layout.Controls.Add(command, 0, 9);
-        layout.Controls.Add(Row(send, discard), 0, 10);
+        layout.Controls.Add(Row(send, discard, submitWork), 0, 10);
         layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 11);
         layout.Controls.Add(Row(speakReplies, voices, repeatWake, stopSpeech, speechState), 0, 12);
         layout.Controls.Add(Row(chooseLibrary, autoMusic, playMusic, musicState), 0, 13);
@@ -117,6 +121,7 @@ internal sealed class MainForm : Form
         connect.Click += async (_, _) => await CheckConnection();
         accountConnect.Click += async (_, _) => await ConnectAccount();
         accountDisconnect.Click += (_, _) => DisconnectAccount();
+        submitWork.Click += async (_, _) => await SubmitAgentWork();
         send.Click += async (_, _) => await Send();
         stopSpeech.Click += (_, _) => StopTurn();
         chooseLibrary.Click += (_, _) => ApproveLibrary();
@@ -173,12 +178,15 @@ internal sealed class MainForm : Form
         bool recording = capture is not null;
         bool listening = listener is not null;
         bool playingMusic = musicCancellation is not null;
-        bool available = !playingMusic && armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
+        bool available = pendingDispatch is null && !playingMusic && armed && !muted && !transcribing && !sending && pending is null && !listening && devices.SelectedItem is MicrophoneDevice;
         wake.Text = listening ? "Stop wake listening" : "Listen for Serendipity";
         wake.Enabled = listening || (available && !recording);
         routeWake.Enabled = !listening && !recording && !transcribing && !sending;
         bool idle = !playingMusic && !listening && !recording && !transcribing && !sending;
-        accountConnect.Enabled = idle && pending is null;
+        accountConnect.Enabled = idle && pending is null && (pendingDispatch is null || agentQueue.AccountId is null);
+        submitWork.Enabled = idle && pending is null && agentQueue.AccountId is not null &&
+            (pendingDispatch is not null || (delegation is not null && agentQueue.DispatchEnabled));
+        submitWork.Text = pendingDispatch is null ? "Confirm agent work" : "Retry same agent request";
         accountDisconnect.Enabled = idle && agentQueue.AccountId is not null;
         accountToken.Enabled = idle && pending is null;
         speakReplies.Enabled = idle && voices.Items.Count > 0;
@@ -195,17 +203,17 @@ internal sealed class MainForm : Form
         record.Text = recording ? "Stop recording" : "Start recording";
         devices.Enabled = !listening && !recording && !transcribing;
         refresh.Enabled = devices.Enabled;
-        send.Enabled = !playingMusic && !sending && !recording && !transcribing && !listening;
+        send.Enabled = pendingDispatch is null && !playingMusic && !sending && !recording && !transcribing && !listening;
         connect.Enabled = !playingMusic && !sending && !listening;
         discard.Enabled = !sending && pending is not null;
         token.Enabled = !sending && pending is null && !listening;
-        command.ReadOnly = sending || pending is not null || listening;
+        command.ReadOnly = sending || pending is not null || pendingDispatch is not null || listening;
         tray.Text = playingMusic ? "Serendipity - MUSIC PLAYBACK" : speakingCancellation is not null ? "Serendipity - SPEAKING" : muted ? "Serendipity - muted" : listening ? "Serendipity - LOCAL WAKE LISTENING" : recording ? "Serendipity - RECORDING" : armed ? "Serendipity - ready" : "Serendipity - microphone stopped";
     }
 
     private void BeginCapture()
     {
-        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+        if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending || pending is not null || pendingDispatch is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         try
         {
             capture = new MicrophoneCapture(device.Index);
@@ -291,7 +299,7 @@ internal sealed class MainForm : Form
     private void BeginWake()
     {
         if (musicCancellation is not null || !armed || muted || listener is not null || capture is not null || transcribing || sending ||
-            pending is not null || devices.SelectedItem is not MicrophoneDevice device) return;
+            pending is not null || pendingDispatch is not null || devices.SelectedItem is not MicrophoneDevice device) return;
         bool autoRoute = routeWake.Checked;
         if (autoRoute && (token.Text.Length < 32 || token.Text.Any(char.IsWhiteSpace)))
         {
@@ -395,7 +403,9 @@ internal sealed class MainForm : Form
         agentQueue.Disconnect();
         accountToken.Clear();
         accountState.Text = "Agent queue disconnected";
-        if (privateResponse) response.Clear();
+        if (privateResponse) { response.Clear(); command.Clear(); }
+        if (pendingDispatch is not null) response.Text = "An unconfirmed submission was cleared from this session. Check the agent queue before issuing the same instruction again.";
+        pendingDispatch = null; dispatchOwner = null; delegation = null;
         privateResponse = false;
         if (!exiting && !IsDisposed) UpdateControls();
     }
@@ -416,7 +426,11 @@ internal sealed class MainForm : Form
         {
             var snapshot = await agentQueue.ConnectAsync(tokenText, cancel.Token);
             if (exiting || IsDisposed || cancel.IsCancellationRequested) { agentQueue.Disconnect(); return; }
-            accountState.Text = "Agent queue: account #" + snapshot.UserId;
+            if (pendingDispatch is not null && dispatchOwner != snapshot.UserId)
+            {
+                pendingDispatch = null; dispatchOwner = null; delegation = null; command.Clear();
+            }
+            accountState.Text = "Agent queue: account #" + snapshot.UserId + (snapshot.DispatchEnabled ? " | dispatch ready" : " | dispatch off");
             response.Text = "Account connected. Say Serendipity: show agent queue.";
         }
         catch
@@ -459,6 +473,50 @@ internal sealed class MainForm : Form
         finally { privateReadCancellation = null; }
     }
 
+    private async Task SubmitAgentWork()
+    {
+        if (sending || listener is not null || capture is not null || transcribing || musicCancellation is not null || pending is not null) return;
+        if (agentQueue.AccountId is not int owner) { response.Text = "Connect your Kind Robots account first."; return; }
+        if (pendingDispatch is not null && dispatchOwner != owner) { response.Text = "The pending request belongs to a different account."; return; }
+        if (pendingDispatch is null)
+        {
+            if (delegation is not AgentDraft draft || !agentQueue.DispatchEnabled) return;
+            if (MessageBox.Show(this, "Queue this work for Conductor?\r\n\r\n" + draft.Description,
+                "Confirm agent instruction", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            pendingDispatch = new AgentBatch(Guid.NewGuid(), true, [draft]);
+            dispatchOwner = owner;
+        }
+        var batch = pendingDispatch;
+        sending = true;
+        privateResponse = true;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        privateReadCancellation = cancel;
+        int turn = generation;
+        UpdateControls();
+        try
+        {
+            var receipt = await agentQueue.SubmitAsync(batch!, cancel.Token);
+            if (exiting || IsDisposed || turn != generation || cancel.IsCancellationRequested) return;
+            pendingDispatch = null; dispatchOwner = null; delegation = null; command.Clear();
+            response.Text = (receipt.Deduplicated ? "Existing request recovered." : "Agent request confirmed.") +
+                "\r\n" + string.Join("\r\n", receipt.Todos.Select(t => $"#{t.Id} | {t.Status}"));
+        }
+        catch
+        {
+            if (!exiting && !IsDisposed)
+            {
+                response.Text = "Submission not confirmed. Retry the same request; do not create a duplicate.";
+                if (agentQueue.AccountId is null) accountState.Text = "Reconnect the same account to retry.";
+            }
+        }
+        finally
+        {
+            privateReadCancellation = null;
+            sending = false;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+    }
+
     private async Task CheckConnection()
     {
         if (sending) return;
@@ -477,7 +535,13 @@ internal sealed class MainForm : Form
     private async Task Send(bool fromWake = false)
     {
         if (musicCancellation is not null || sending || listener is not null || capture is not null || transcribing) return;
+        if (pendingDispatch is not null)
+        {
+            response.Text = "Resolve the pending agent request using Retry same agent request.";
+            return;
+        }
         musicOffer = null;
+        delegation = null;
         DisconnectPriorResponse();
         int turnGeneration = generation;
         bool wantsRepeat = fromWake && repeatWake.Checked && routeWake.Checked && speakReplies.Checked;
@@ -487,7 +551,14 @@ internal sealed class MainForm : Form
         try
         {
             VoiceReply reply;
-            if (pending is null && AgentQueueTurn.IsQueueRead(command.Text))
+            if (pending is null && AgentQueueTurn.DelegateDraft(command.Text) is AgentDraft draft)
+            {
+                delegation = draft;
+                privateResponse = true;
+                reply = new VoiceReply("Review the agent instruction on screen.", draft.Description +
+                    (agentQueue.DispatchEnabled ? "\r\nConfirm agent work to queue it." : "\r\nConnect an account with dispatch enabled first."), true, null);
+            }
+            else if (pending is null && AgentQueueTurn.IsQueueRead(command.Text))
             {
                 reply = await ReadPrivateQueue();
                 if (turnGeneration != generation || exiting || IsDisposed) return;

@@ -6,7 +6,12 @@ using System.Text.RegularExpressions;
 namespace Serendipity.Windows;
 
 public sealed record AgentWorkOrder(int Id, string Title, string Priority, DateTimeOffset? DueDate, int? ProjectId);
-public sealed record AgentQueueSnapshot(int UserId, int Count, AgentWorkOrder[] Todos);
+public sealed record AgentQueueSnapshot(int UserId, int Count, AgentWorkOrder[] Todos, bool DispatchEnabled = false);
+public sealed record AgentDraft(string Title, string Description, string Priority = "NORMAL");
+public sealed record AgentBatch(Guid RequestId, bool Confirmed, AgentDraft[] Orders);
+public sealed record AgentTodoReceipt(int Id, string Status);
+public sealed record AgentDispatchReceipt(int UserId, Guid RequestId, AgentTodoReceipt[] Todos, bool Deduplicated);
+internal sealed record AgentDispatchEnvelope(bool Success, AgentDispatchReceipt? Data);
 internal sealed record AgentQueueEnvelope(bool Success, AgentQueueSnapshot? Data);
 
 public sealed class AgentQueueClient : IDisposable
@@ -15,6 +20,7 @@ public sealed class AgentQueueClient : IDisposable
     private readonly HttpClient http;
     private string? credential;
     public int? AccountId { get; private set; }
+    public bool DispatchEnabled { get; private set; }
 
     public AgentQueueClient() : this(new HttpClientHandler
     {
@@ -40,6 +46,7 @@ public sealed class AgentQueueClient : IDisposable
         cancel.ThrowIfCancellationRequested();
         credential = token;
         AccountId = snapshot.UserId;
+        DispatchEnabled = snapshot.DispatchEnabled;
         return snapshot;
     }
 
@@ -55,6 +62,7 @@ public sealed class AgentQueueClient : IDisposable
                 Disconnect();
                 throw new InvalidDataException("Account binding changed.");
             }
+            DispatchEnabled = snapshot.DispatchEnabled;
             return snapshot;
         }
         catch (AgentQueueAuthException)
@@ -87,10 +95,44 @@ public sealed class AgentQueueClient : IDisposable
         return data;
     }
 
+    public async Task<AgentDispatchReceipt> SubmitAsync(AgentBatch batch, CancellationToken cancel = default)
+    {
+        var token = credential ?? throw new InvalidOperationException("Connect your Kind Robots account first.");
+        int expected = AccountId ?? throw new InvalidOperationException("No account binding.");
+        if (!batch.Confirmed || batch.RequestId == Guid.Empty || batch.Orders is null ||
+            batch.Orders.Length is < 1 or > 5 || batch.Orders.Any(o => o is null ||
+                string.IsNullOrWhiteSpace(o.Title) || o.Title.Length > 512 ||
+                string.IsNullOrWhiteSpace(o.Description) || o.Description.Length > 4000 ||
+                o.Priority is not ("HIGH" or "NORMAL" or "LOW")))
+            throw new ArgumentException("Review and confirm valid agent work first.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        request.Content = JsonContent.Create(batch);
+        using var response = await http.SendAsync(request, cancel);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            Disconnect();
+            throw new AgentQueueAuthException();
+        }
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Submission not confirmed.");
+        var envelope = await response.Content.ReadFromJsonAsync<AgentDispatchEnvelope>(cancellationToken: cancel);
+        var data = envelope?.Data;
+        if (credential != token || AccountId != expected || data?.UserId != expected)
+            throw new InvalidDataException("Account or receipt mismatch.");
+        if (envelope?.Success != true || data is null || data.RequestId != batch.RequestId ||
+            data.Todos is null || data.Todos.Length != batch.Orders.Length ||
+            data.Todos.Any(t => t is null || t.Id <= 0 || t.Status is not ("OPEN" or "DONE" or "ARCHIVED")) ||
+            data.Todos.Select(t => t.Id).Distinct().Count() != data.Todos.Length)
+            throw new InvalidDataException("Invalid dispatch receipt.");
+        return data;
+    }
+
     public void Disconnect()
     {
         credential = null;
         AccountId = null;
+        DispatchEnabled = false;
     }
 
     public void Dispose()
@@ -104,6 +146,15 @@ public sealed class AgentQueueAuthException() : Exception("Kind Robots session e
 
 public static class AgentQueueTurn
 {
+    public static AgentDraft? DelegateDraft(string text)
+    {
+        var intent = CommandEnvelope.Normalize(text)["Serendipity: ".Length..].Trim();
+        var match = Regex.Match(intent, @"^delegate(?: to conductor)?\s*[:,]?\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (!match.Success || string.IsNullOrWhiteSpace(match.Groups[1].Value)) return null;
+        var instruction = match.Groups[1].Value.Trim();
+        return new AgentDraft(instruction[..Math.Min(512, instruction.Length)], instruction);
+    }
+
     public static bool IsQueueRead(string text)
     {
         var intent = CommandEnvelope.Normalize(text)["Serendipity: ".Length..].Trim().TrimEnd('?', '.', '!');

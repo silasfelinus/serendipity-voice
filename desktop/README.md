@@ -98,3 +98,14 @@ and approved Ferngrotto startup remain t-021. CI verifies build, protocol
 contract, publish and install/uninstall in a runner-owned temporary profile.
 A real microphone, installed language and speech quality cannot be asserted
 by that runner; t-022 verifies the actual Ferngrotto setup.
+
+## Native agent delegation
+
+Say or type `Serendipity: delegate <instruction>` to prepare a private work order.
+Even automatic wake routing only prepares the draft. Use Confirm agent work and
+review the exact instruction before submission. The Windows client uses the
+signed-in account's fixed private HTTPS endpoint, never the local relay. The
+server availability flag must be enabled for a new dispatch. Retry preserves
+the exact batch ID and receipt; reconnect the same account after auth failure.
+Closing or disconnecting clears in-memory pending identity: check the queue
+before resubmitting an unresolved instruction. Actual work remains for Conductor.
