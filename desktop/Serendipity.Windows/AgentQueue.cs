@@ -17,6 +17,7 @@ internal sealed record AgentQueueEnvelope(bool Success, AgentQueueSnapshot? Data
 public sealed class AgentQueueClient : IDisposable
 {
     private static readonly Uri Endpoint = new("https://kindrobots.org/api/serendipity/todos");
+    private static readonly Uri CommandsEndpoint = new("https://kindrobots.org/api/serendipity/commands");
     private readonly HttpClient http;
     private string? credential;
     public int? AccountId { get; private set; }
@@ -125,6 +126,37 @@ public sealed class AgentQueueClient : IDisposable
             data.Todos.Any(t => t is null || t.Id <= 0 || t.Status is not ("OPEN" or "DONE" or "ARCHIVED")) ||
             data.Todos.Select(t => t.Id).Distinct().Count() != data.Todos.Length)
             throw new InvalidDataException("Invalid dispatch receipt.");
+        return data;
+    }
+
+    // Fresh read of the connected account's reusable commands. Same fixed HTTPS
+    // origin, session credential and account binding as the queue read.
+    public async Task<CommandRegistrySnapshot> ReadCommandsAsync(CancellationToken cancel = default)
+    {
+        var token = credential ?? throw new InvalidOperationException("Connect your Kind Robots account first.");
+        int expected = AccountId ?? throw new InvalidOperationException("No account binding.");
+        using var request = new HttpRequestMessage(HttpMethod.Get, CommandsEndpoint);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await http.SendAsync(request, cancel);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            Disconnect();
+            throw new AgentQueueAuthException();
+        }
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Command registry unavailable.");
+        var envelope = await response.Content.ReadFromJsonAsync<CommandRegistryEnvelope>(cancellationToken: cancel);
+        var data = envelope?.Data;
+        if (credential != token || AccountId != expected || data?.UserId != expected)
+        {
+            Disconnect();
+            throw new InvalidDataException("Account binding changed.");
+        }
+        if (envelope?.Success != true || data.Commands is null || data.Commands.Length > 100 ||
+            data.Commands.Any(c => !CommandAlias.IsValid(c)) ||
+            data.Commands.Select(c => c.Phrase).Distinct().Count() != data.Commands.Length)
+            throw new InvalidDataException("Invalid command registry receipt.");
         return data;
     }
 

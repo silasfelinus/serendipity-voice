@@ -158,3 +158,15 @@ it**. Browser capture must not silently use cloud speech recognition. No audio
 payloads, cloud account, public relay or credentials added by this change.
 
 Native Windows capture and wake now acquire the relay lease before opening a microphone. The heartbeat renews every four seconds, fails closed on network/identity errors, uses a conservative local deadline and discards recognition after ownership loss. Push-to-talk releases after recognition; explicitly reviewed text uses the typed command path. Automatically routed wake commands use the leased speech route; failed automatic dispatch is not replayed as typed input. The relay must be reachable for microphone capture, but typed input remains available. Browser adoption is still required for cross-client exclusivity.
+
+## Saved account commands
+
+With a Kind Robots account connected, "Serendipity: run <phrase>" reads the
+account's saved commands fresh from Projects > Serendipity > Commands
+(GET /api/serendipity/commands, same session credential and account binding as
+the agent queue). Phrases are normalized exactly as Kind Robots saves them.
+Only the allowlisted actions run: show the agent queue, open a delegate draft
+for review and explicit confirmation, or send the matching butterflies or
+animations command to the relay (through the speech lease when spoken). An
+unknown, invalid or unreadable alias is reported on screen and never sent to
+the relay. A foreign account or denied session disconnects the account link.
