@@ -23,7 +23,7 @@ export class ListenerLease {
     return { source: holder?.source ?? null, remainingMs: holder ? Math.max(0, Math.floor(holder.expiresAt - this.now())) : 0 }
   }
 
-  private credentials(data: Record<string, unknown>, withLease: boolean) {
+  private credentials(data: Record<string, unknown>, withLease: boolean): { clientId: string; source: ListenerSource; leaseId: unknown } {
     const { clientId, source, leaseId } = data
     if (typeof clientId !== 'string' || !UUID.test(clientId) ||
       (source !== 'browser' && source !== 'windows') ||
@@ -42,8 +42,9 @@ export class ListenerLease {
         throw new ListenerError(409, 'Another microphone is listening')
       return { leaseId: holder.leaseId, source: holder.source, remainingMs: this.status().remainingMs }
     }
-    this.holder = { clientId: client.clientId, source: client.source, leaseId: randomUUID(), expiresAt: this.now() + LISTENER_TTL_MS }
-    return { leaseId: this.holder.leaseId, source: this.holder.source, remainingMs: LISTENER_TTL_MS }
+    const granted: Holder = { clientId: client.clientId, source: client.source, leaseId: randomUUID(), expiresAt: this.now() + LISTENER_TTL_MS }
+    this.holder = granted
+    return { leaseId: granted.leaseId, source: granted.source, remainingMs: LISTENER_TTL_MS }
   }
 
   assertOwner(data: Record<string, unknown>) {
