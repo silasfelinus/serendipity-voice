@@ -246,7 +246,7 @@ internal sealed class MainForm : Form
         playMusic.Enabled = idle && !muted && approvedLibrary is not null && musicOffer is not null && outputSelected;
         arm.Text = armed ? "Stop microphone" : "Start microphone";
         mute.Text = muted ? "Unmute" : "Mute";
-        push.Enabled = available;
+        push.Enabled = available || recording || (microphoneOpening is not null && openingCapture);
         record.Enabled = available || recording || (microphoneOpening is not null && openingCapture);
         record.Text = recording || (microphoneOpening is not null && openingCapture) ? "Stop recording" : "Start recording";
         devices.Enabled = microphoneOpening is null && microphoneLease is null && !releasingMicrophone && !listening && !recording && !transcribing;
@@ -709,7 +709,7 @@ internal sealed class MainForm : Form
                     : await speechLease.SendAsync(pending, lifetime.Token);
                 pending = null; pendingBoot = null;
             }
-            if (exiting || IsDisposed || (speechLease is not null && !speechLease.Valid)) return;
+            if (exiting || IsDisposed || turnGeneration != generation || (speechLease is not null && !speechLease.Valid)) return;
             receipt = reply;
             if (reply.BlockedReason is null && reply.RequiresConfirmation) musicOffer = reply.Music;
             response.Text = (reply.RequiresConfirmation ? "REVIEW REQUIRED\r\n" : "") +
