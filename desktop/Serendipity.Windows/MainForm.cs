@@ -5,6 +5,13 @@ namespace Serendipity.Windows;
 internal sealed class MainForm : Form
 {
     private readonly ProtocolClient client = new();
+    private readonly AgentQueueClient agentQueue = new();
+    private readonly TextBox accountToken = new() { UseSystemPasswordChar = true, Dock = DockStyle.Fill, AccessibleName = "Kind Robots user session credential" };
+    private readonly Button accountConnect = new() { Text = "Connect account", AutoSize = true };
+    private readonly Button accountDisconnect = new() { Text = "Disconnect account", AutoSize = true };
+    private readonly Label accountState = new() { Text = "Agent queue disconnected", AutoSize = true };
+    private CancellationTokenSource? privateReadCancellation;
+    private bool privateResponse;
     private readonly CancellationTokenSource lifetime = new();
     private readonly NotifyIcon tray = new();
     private readonly System.Windows.Forms.Timer recordingTimer = new() { Interval = MicrophoneCapture.MaxSeconds * 1000 };
@@ -56,25 +63,27 @@ internal sealed class MainForm : Form
         Font = new Font("Segoe UI", 10);
         BackColor = Color.FromArgb(247, 248, 252);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 14, AutoScroll = true };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 16, AutoScroll = true };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 14; i++)
-            layout.RowStyles.Add(i == 7 || i == 12 ? new RowStyle(SizeType.Percent, i == 7 ? 35 : 65) : new RowStyle(SizeType.AutoSize));
+        for (int i = 0; i < 16; i++)
+            layout.RowStyles.Add(i == 9 || i == 14 ? new RowStyle(SizeType.Percent, i == 9 ? 35 : 65) : new RowStyle(SizeType.AutoSize));
 
         layout.Controls.Add(new Label { Text = "SERENDIPITY", Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
         layout.Controls.Add(new Label { Text = "Private Windows microphone • 127.0.0.1:4173 • no cloud listener", AutoSize = true }, 0, 1);
         layout.Controls.Add(Row(new Label { Text = "Local client credential:", AutoSize = true }, connect, connection), 0, 2);
         layout.Controls.Add(token, 0, 3);
-        layout.Controls.Add(Row(refresh, arm, mute, push, record, wake), 0, 4);
-        layout.Controls.Add(devices, 0, 5);
-        layout.Controls.Add(Row(micState, routeWake), 0, 6);
-        layout.Controls.Add(command, 0, 7);
-        layout.Controls.Add(Row(send, discard), 0, 8);
-        layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 9);
-        layout.Controls.Add(Row(speakReplies, voices, repeatWake, stopSpeech, speechState), 0, 10);
-        layout.Controls.Add(Row(chooseLibrary, autoMusic, playMusic, musicState), 0, 11);
-        layout.Controls.Add(response, 0, 12);
-        layout.Controls.Add(new Label { Text = "Closing hides the app and stops the microphone. Quit from the tray.", AutoSize = true }, 0, 13);
+        layout.Controls.Add(Row(new Label { Text = "Kind Robots user session (optional, private):", AutoSize = true }, accountConnect, accountDisconnect, accountState), 0, 4);
+        layout.Controls.Add(accountToken, 0, 5);
+        layout.Controls.Add(Row(refresh, arm, mute, push, record, wake), 0, 6);
+        layout.Controls.Add(devices, 0, 7);
+        layout.Controls.Add(Row(micState, routeWake), 0, 8);
+        layout.Controls.Add(command, 0, 9);
+        layout.Controls.Add(Row(send, discard), 0, 10);
+        layout.Controls.Add(new Label { Text = "Review speech or type a command before sending. No audio is saved.", AutoSize = true }, 0, 11);
+        layout.Controls.Add(Row(speakReplies, voices, repeatWake, stopSpeech, speechState), 0, 12);
+        layout.Controls.Add(Row(chooseLibrary, autoMusic, playMusic, musicState), 0, 13);
+        layout.Controls.Add(response, 0, 14);
+        layout.Controls.Add(new Label { Text = "Closing hides the app and stops the microphone. Quit from the tray.", AutoSize = true }, 0, 15);
         Controls.Add(layout);
 
         tray.Icon = SystemIcons.Application;
@@ -106,6 +115,8 @@ internal sealed class MainForm : Form
         };
         Deactivate += (_, _) => { if (capture is not null) CancelCapture(); };
         connect.Click += async (_, _) => await CheckConnection();
+        accountConnect.Click += async (_, _) => await ConnectAccount();
+        accountDisconnect.Click += (_, _) => DisconnectAccount();
         send.Click += async (_, _) => await Send();
         stopSpeech.Click += (_, _) => StopTurn();
         chooseLibrary.Click += (_, _) => ApproveLibrary();
@@ -167,6 +178,9 @@ internal sealed class MainForm : Form
         wake.Enabled = listening || (available && !recording);
         routeWake.Enabled = !listening && !recording && !transcribing && !sending;
         bool idle = !playingMusic && !listening && !recording && !transcribing && !sending;
+        accountConnect.Enabled = idle && pending is null;
+        accountDisconnect.Enabled = idle && agentQueue.AccountId is not null;
+        accountToken.Enabled = idle && pending is null;
         speakReplies.Enabled = idle && voices.Items.Count > 0;
         voices.Enabled = idle && speakReplies.Checked;
         repeatWake.Enabled = idle && speakReplies.Checked && routeWake.Checked && voices.Items.Count > 0;
@@ -212,6 +226,7 @@ internal sealed class MainForm : Form
     private void CancelCapture()
     {
         generation++;
+        privateReadCancellation?.Cancel();
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
         musicOffer = null;
@@ -224,6 +239,7 @@ internal sealed class MainForm : Form
     private void StopTurn()
     {
         generation++;
+        privateReadCancellation?.Cancel();
         speakingCancellation?.Cancel();
         musicCancellation?.Cancel();
         musicOffer = null;
@@ -373,6 +389,76 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void DisconnectAccount()
+    {
+        privateReadCancellation?.Cancel();
+        agentQueue.Disconnect();
+        accountToken.Clear();
+        accountState.Text = "Agent queue disconnected";
+        if (privateResponse) response.Clear();
+        privateResponse = false;
+        if (!exiting && !IsDisposed) UpdateControls();
+    }
+
+    private async Task ConnectAccount()
+    {
+        if (sending || listener is not null || capture is not null || transcribing ||
+            musicCancellation is not null || pending is not null) return;
+        DisconnectPriorResponse();
+        sending = true;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        privateReadCancellation = cancel;
+        string tokenText = accountToken.Text.Trim();
+        accountToken.Clear();
+        accountState.Text = "Verifying account...";
+        UpdateControls();
+        try
+        {
+            var snapshot = await agentQueue.ConnectAsync(tokenText, cancel.Token);
+            if (exiting || IsDisposed || cancel.IsCancellationRequested) { agentQueue.Disconnect(); return; }
+            accountState.Text = "Agent queue: account #" + snapshot.UserId;
+            response.Text = "Account connected. Say Serendipity: show agent queue.";
+        }
+        catch
+        {
+            agentQueue.Disconnect();
+            if (!exiting && !IsDisposed) accountState.Text = "Account not connected. Check session credential or API availability.";
+        }
+        finally
+        {
+            privateReadCancellation = null;
+            sending = false;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+    }
+
+    private void DisconnectPriorResponse()
+    {
+        if (privateResponse) response.Clear();
+        privateResponse = false;
+    }
+
+    private async Task<VoiceReply> ReadPrivateQueue()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        privateReadCancellation = cancel;
+        privateResponse = true;
+        try
+        {
+            var snapshot = await agentQueue.RefreshAsync(cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            return AgentQueueTurn.Reply(snapshot);
+        }
+        catch
+        {
+            if (!exiting && !IsDisposed && agentQueue.AccountId is null)
+                accountState.Text = "Agent queue disconnected";
+            return new VoiceReply("The private agent queue is unavailable.",
+                "Connect a valid Kind Robots session and retry. No work order was created.", true, null);
+        }
+        finally { privateReadCancellation = null; }
+    }
+
     private async Task CheckConnection()
     {
         if (sending) return;
@@ -392,6 +478,7 @@ internal sealed class MainForm : Form
     {
         if (musicCancellation is not null || sending || listener is not null || capture is not null || transcribing) return;
         musicOffer = null;
+        DisconnectPriorResponse();
         int turnGeneration = generation;
         bool wantsRepeat = fromWake && repeatWake.Checked && routeWake.Checked && speakReplies.Checked;
         VoiceReply? receipt = null;
@@ -399,17 +486,26 @@ internal sealed class MainForm : Form
         sending = true; UpdateControls();
         try
         {
-            var health = await client.HealthAsync(token.Text, lifetime.Token);
-            connection.Text = "Connected: " + health.Mode;
-            if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+            VoiceReply reply;
+            if (pending is null && AgentQueueTurn.IsQueueRead(command.Text))
             {
-                response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
-                return;
+                reply = await ReadPrivateQueue();
+                if (turnGeneration != generation || exiting || IsDisposed) return;
             }
-            pending ??= CommandEnvelope.Create(command.Text);
-            pendingBoot ??= health.BootId;
-            var reply = await client.SendAsync(token.Text, pending, lifetime.Token);
-            pending = null; pendingBoot = null;
+            else
+            {
+                var health = await client.HealthAsync(token.Text, lifetime.Token);
+                connection.Text = "Connected: " + health.Mode;
+                if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+                {
+                    response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
+                    return;
+                }
+                pending ??= CommandEnvelope.Create(command.Text);
+                pendingBoot ??= health.BootId;
+                reply = await client.SendAsync(token.Text, pending, lifetime.Token);
+                pending = null; pendingBoot = null;
+            }
             if (exiting || IsDisposed) return;
             receipt = reply;
             if (reply.BlockedReason is null && reply.RequiresConfirmation) musicOffer = reply.Music;
@@ -468,6 +564,7 @@ internal sealed class MainForm : Form
     private void OnClosing(object? sender, FormClosingEventArgs e)
     {
         Disarm();
+        DisconnectAccount();
         if (!exiting && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true; Hide(); return;
@@ -479,6 +576,7 @@ internal sealed class MainForm : Form
         wakeNoticeTimer.Dispose();
         recordingTimer.Dispose();
         client.Dispose();
+        agentQueue.Dispose();
         lifetime.Dispose();
     }
 }

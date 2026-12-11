@@ -64,6 +64,23 @@ mute, stop microphone or closing stops music. Wake and TTS are disabled during
 music; explicitly restart listening afterward. Ambiguous or truncated searches
 never auto-play. Actual sound and codecs remain Ferngrotto hardware tests.
 
+## Private Conductor agent work queue
+
+Connect a valid Kind Robots user session credential in the separate account
+field. The Windows client sends it only to the fixed HTTPS Kind Robots
+private queue endpoint, never the local relay. Server-returned account ID
+binds the session. A mismatch or expired session disconnects it. The credential
+is held only in memory, with no persistence, proxy, redirects or cookies.
+Disconnect or close to clear the account and private display.
+
+Say Serendipity: show agent queue (or ask what work is queued). The native
+client intercepts exact read intents and displays up to 20 open work orders
+in Conductor priority order. Only a generic acknowledgement can be spoken;
+private titles never enter the general relay or message bus. Todos are AI
+work orders for future Conductor Workers, not personal reminders. This is
+read-only: confirmed work-order creation and durable deduplication follow.
+The native read requires the Kind Robots API from PR #7118 to be deployed.
+
 ## Build and private installation
 
 Run in Windows PowerShell after the .NET 10 SDK is available:
