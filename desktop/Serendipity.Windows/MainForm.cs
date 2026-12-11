@@ -494,17 +494,17 @@ internal sealed class MainForm : Form
             }
             else
             {
-            var health = await client.HealthAsync(token.Text, lifetime.Token);
-            connection.Text = "Connected: " + health.Mode;
-            if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
-            {
-                response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
-                return;
-            }
-            pending ??= CommandEnvelope.Create(command.Text);
-            pendingBoot ??= health.BootId;
-            reply = await client.SendAsync(token.Text, pending, lifetime.Token);
-            pending = null; pendingBoot = null;
+                var health = await client.HealthAsync(token.Text, lifetime.Token);
+                connection.Text = "Connected: " + health.Mode;
+                if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+                {
+                    response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
+                    return;
+                }
+                pending ??= CommandEnvelope.Create(command.Text);
+                pendingBoot ??= health.BootId;
+                reply = await client.SendAsync(token.Text, pending, lifetime.Token);
+                pending = null; pendingBoot = null;
             }
             if (exiting || IsDisposed) return;
             receipt = reply;

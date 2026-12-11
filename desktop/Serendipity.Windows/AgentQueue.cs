@@ -100,7 +100,7 @@ public sealed class AgentQueueClient : IDisposable
     }
 }
 
-public sealed class AgentQueueAuthException() : Exception("Kind Robots session expired or was denied.");
+public sealed class AgentQueueAuthException() : Exception("Kind Robots session expired or was denied.") { }
 
 public static class AgentQueueTurn
 {
