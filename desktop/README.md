@@ -109,3 +109,31 @@ server availability flag must be enabled for a new dispatch. Retry preserves
 the exact batch ID and receipt; reconnect the same account after auth failure.
 Closing or disconnecting clears in-memory pending identity: check the queue
 before resubmitting an unresolved instruction. Actual work remains for Conductor.
+
+## Optional output-only Bluetooth speaker (t-023)
+
+Windows default audio remains the initial destination. Use Refresh outputs and
+select an active render endpoint explicitly to route local music and speech to
+that device. If a compatible Echo is already paired as a Windows Bluetooth
+speaker and appears as an active render endpoint, select it by name. Bluetooth
+pairing and actual device availability are Windows/device operations, not an
+Alexa skill or listener. Do not enter Amazon credentials or create a tunnel.
+There is no cloud announcement API, remote microphone, or automatic pairing.
+
+Changing or refreshing a destination disarms speech and music autoplay. Select
+Speak replies or approved music playback again. The volume control changes only
+our audio stream, not the system endpoint volume. Selected endpoints use their
+exact Windows device ID, not an unstable ordinal. Missing/disconnected outputs
+fail visibly; no automatic replay or fallback through another speaker. Choose
+Windows default explicitly to return to local output. Stop audio / turn cancels
+playback; existing microphone turn-taking and quiet interval remain in effect.
+On explicitly selected speakers replies are generic unless non-private reply
+text is opted in for that destination. Private account responses stay generic
+regardless of that opt-in. Closing clears output choice and playback consent.
+
+Implementation references: NAudio v2.2.1 WasapiOut and MMDeviceEnumerator
+(source), Microsoft System.Speech SetOutputToWaveStream. Speech uses an
+in-memory wave stream, not a saved file, for explicit output selection.
+Real Echo pairing, audible playback, disconnect and acoustic behavior still
+require Ferngrotto hardware evidence. Echo is optional and does not block the
+core installer or local speech/music path.

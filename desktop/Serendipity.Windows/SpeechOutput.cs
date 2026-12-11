@@ -1,4 +1,5 @@
 using System.Speech.Synthesis;
+using NAudio.Wave;
 
 namespace Serendipity.Windows;
 
@@ -11,6 +12,9 @@ public interface ISpeechOutput
 // Windows-installed SAPI voices only. No remote synthesis or audio files.
 public sealed class LocalSpeechOutput : ISpeechOutput
 {
+    public AudioDestination Destination { get; set; } = AudioDestination.LocalDefault;
+    public int Volume { get; set; } = 50;
+
     public IReadOnlyList<string> Voices()
     {
         using var synth = new SpeechSynthesizer();
@@ -23,7 +27,22 @@ public sealed class LocalSpeechOutput : ISpeechOutput
         cancel.ThrowIfCancellationRequested();
         using var synth = new SpeechSynthesizer();
         synth.SelectVoice(voice);
-        synth.SetOutputToDefaultAudioDevice();
+        var destination = Destination;
+        int volume = Volume;
+        _ = OutputPolicy.Gain(volume);
+        // Keep the established local default path. Selected endpoints use
+        // a temporary in-memory wave stream, never an audio file.
+        using var wave = destination.Id is null ? null : new MemoryStream();
+        if (wave is null)
+        {
+            synth.Volume = volume;
+            synth.SetOutputToDefaultAudioDevice();
+        }
+        else
+        {
+            synth.Volume = 100;
+            synth.SetOutputToWaveStream(wave);
+        }
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Completed(object? sender, SpeakCompletedEventArgs e)
         {
@@ -41,7 +60,17 @@ public sealed class LocalSpeechOutput : ISpeechOutput
             });
             // A missing driver callback must not leave the UI indefinitely busy.
             // Dispose the synthesizer before allowing a subsequent microphone turn.
-            try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(45)) && !cancel.IsCancellationRequested; }
+            try
+            {
+                bool rendered = await completion.Task.WaitAsync(TimeSpan.FromSeconds(45))
+                    && !cancel.IsCancellationRequested;
+                if (!rendered || wave is null) return rendered;
+                synth.SetOutputToNull();
+                wave.Position = 0;
+                using var reader = new WaveFileReader(wave);
+                return await LocalAudioOutput.PlayAsync(reader.ToSampleProvider(), reader.TotalTime,
+                    destination, volume, cancel, () => { });
+            }
             catch (TimeoutException)
             {
                 synth.SpeakAsyncCancelAll();

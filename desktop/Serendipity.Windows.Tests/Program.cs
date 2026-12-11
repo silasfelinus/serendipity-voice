@@ -190,6 +190,18 @@ using (var dispatchClient = new AgentQueueClient(new DispatchHandler()))
 }
 Console.WriteLine("Private delegation and submission receipt checks passed.");
 
+var selectedSpeaker = new AudioDestination("fixture-endpoint", "Paired Bluetooth speaker");
+var privateReply = new VoiceReply("Private task details", "Private transcript", true, null);
+Check(OutputPolicy.ReplyFor(privateReply, selectedSpeaker, false, false).SpokenText.Contains("on screen"), "selected speaker default generic");
+Check(OutputPolicy.ReplyFor(privateReply, selectedSpeaker, true, true).SpokenText.Contains("on screen"), "private reply remains generic");
+Check(OutputPolicy.ReplyFor(privateReply, selectedSpeaker, true, false).SpokenText == privateReply.SpokenText, "explicit non-private speech opt-in");
+Check(OutputPolicy.ReplyFor(privateReply, AudioDestination.LocalDefault, false, false) == privateReply, "default local behavior unchanged");
+Check(OutputPolicy.ReplyFor(privateReply, selectedSpeaker, false, false).RequiresConfirmation, "review status retained");
+Check(OutputPolicy.Gain(0) == 0f && OutputPolicy.Gain(50) == 0.5f && OutputPolicy.Gain(100) == 1f, "stream-only volume bounds");
+try { OutputPolicy.Gain(101); throw new Exception("invalid gain accepted"); }
+catch (ArgumentOutOfRangeException) { }
+Console.WriteLine("Audio destination privacy and gain contract checks passed.");
+
 sealed class DispatchHandler : HttpMessageHandler
 {
     private string? previous;
