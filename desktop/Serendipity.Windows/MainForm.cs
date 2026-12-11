@@ -403,7 +403,7 @@ internal sealed class MainForm : Form
         agentQueue.Disconnect();
         accountToken.Clear();
         accountState.Text = "Agent queue disconnected";
-        if (privateResponse) { response.Clear(); command.Clear(); }
+        if (privateResponse || delegation is not null || pendingDispatch is not null) { response.Clear(); command.Clear(); }
         if (pendingDispatch is not null) response.Text = "An unconfirmed submission was cleared from this session. Check the agent queue before issuing the same instruction again.";
         pendingDispatch = null; dispatchOwner = null; delegation = null;
         privateResponse = false;
@@ -414,6 +414,11 @@ internal sealed class MainForm : Form
     {
         if (sending || listener is not null || capture is not null || transcribing ||
             musicCancellation is not null || pending is not null) return;
+        if (pendingDispatch is null && delegation is not null)
+        {
+            delegation = null;
+            command.Clear();
+        }
         DisconnectPriorResponse();
         sending = true;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -431,7 +436,9 @@ internal sealed class MainForm : Form
                 pendingDispatch = null; dispatchOwner = null; delegation = null; command.Clear();
             }
             accountState.Text = "Agent queue: account #" + snapshot.UserId + (snapshot.DispatchEnabled ? " | dispatch ready" : " | dispatch off");
-            response.Text = "Account connected. Say Serendipity: show agent queue.";
+            response.Text = pendingDispatch is not null
+                ? "Account reconnected. Retry the same agent request."
+                : "Account connected. Say Serendipity: show agent queue or delegate an instruction.";
         }
         catch
         {
