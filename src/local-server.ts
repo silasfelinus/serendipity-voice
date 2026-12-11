@@ -6,6 +6,7 @@ import { runVoiceRequest } from './voice-bridge.js'
 import { commandsSince, messagesSince, publishMessage, busSnapshot } from './relay-bus.js'
 import type { FetchLike } from './art-submit.js'
 import type { RuntimeConfig } from './runtime-config.js'
+import { ListenerLease, ListenerError } from './listener-lease.js'
 
 const MAX_BODY = 16 * 1024
 const WINDOW_MS = 5 * 60_000
@@ -51,6 +52,7 @@ export function createLocalServer(options: Options) {
   const enabled = options.token.length >= 32 && options.token !== options.config.krServiceToken
   const digest = hash(options.token)
   const bootId = randomUUID()
+  const listener = new ListenerLease()
   const receipts = new Map<string, Receipt>()
   const allowed = new Set(options.origins ?? [])
   // HTTP remains read/draft only until scoped adapter and confirmation work.
@@ -94,6 +96,8 @@ export function createLocalServer(options: Options) {
         res.setHeader('vary', 'Origin')
         res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS')
         res.setHeader('access-control-allow-headers', 'authorization, content-type')
+        if (req.headers['access-control-request-private-network'] === 'true')
+          res.setHeader('access-control-allow-private-network', 'true')
       }
       const url = new URL(req.url ?? '/', 'http://' + host)
       if (url.origin !== 'http://' + host) throw new HttpError(400, 'Invalid request target')
@@ -101,6 +105,9 @@ export function createLocalServer(options: Options) {
       const methods: Record<string, string> = {
         '/api/handle': 'POST', '/api/commands': 'GET', '/api/messages': 'GET, POST',
         '/api/bus': 'GET', '/api/health': 'GET',
+        '/api/listening': 'GET', '/api/listening/acquire': 'POST',
+        '/api/listening/renew': 'POST', '/api/listening/release': 'POST',
+        '/api/listening/command': 'POST',
       }
       if (path.startsWith('/api/')) {
         const method = Object.hasOwn(methods, path) ? methods[path] : undefined
@@ -114,16 +121,26 @@ export function createLocalServer(options: Options) {
         const auth = req.headers.authorization ?? ''
         if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
         if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: 'draft-only' })
+        if (path === '/api/listening') return send(res, 200, { ...listener.status(), bootId })
         if (path === '/api/bus') return send(res, 200, { ...busSnapshot(), bootId })
         if (path === '/api/commands') return send(res, 200, { ...commandsSince(cursor(url)), bootId })
         if (path === '/api/messages' && req.method === 'GET') return send(res, 200, { ...messagesSince(cursor(url)), bootId })
         const data = await body(req)
+        if (path === '/api/listening/acquire') return send(res, 200, { ...listener.acquire(data), bootId })
+        if (path === '/api/listening/renew') return send(res, 200, { ...listener.renew(data), bootId })
+        if (path === '/api/listening/release') return send(res, 200, { ...listener.release(data), bootId })
+        if (path === '/api/listening/command') {
+          listener.assertOwner({ clientId: data.clientId, source: data.source, leaseId: data.leaseId })
+        }
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 2000) throw new HttpError(400, 'Missing or oversized text')
         const text = data.text.trim()
-        if (path === '/api/handle') {
+        if (path === '/api/handle' || path === '/api/listening/command') {
           if (!/^serendipity\s*:\s*\S/i.test(text)) throw new HttpError(400, 'Use Serendipity: task')
           const normalized = text.replace(/^serendipity\s*:\s*/i, 'Serendipity: ')
-          return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), () => runVoiceRequest(normalized, new Date(), config, options.fetchImpl)))
+          return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt, data.leaseId]), () => {
+            if (path === '/api/listening/command') listener.assertOwner({ clientId: data.clientId, source: data.source, leaseId: data.leaseId })
+            return runVoiceRequest(normalized, new Date(), config, options.fetchImpl)
+          }))
         }
         return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), async () => publishMessage('view', text)))
       }
@@ -139,9 +156,9 @@ export function createLocalServer(options: Options) {
       res.end(file)
     })().catch((error: unknown) => {
       if (res.headersSent || res.destroyed) return
-      const status = error instanceof HttpError ? error.status : 500
+      const status = error instanceof HttpError || error instanceof ListenerError ? error.status : 500
       if (status === 413) res.setHeader('connection', 'close')
-      send(res, status, { error: error instanceof HttpError ? error.message : 'Request failed' })
+      send(res, status, { error: error instanceof HttpError || error instanceof ListenerError ? error.message : 'Request failed' })
     })
   })
 }
