@@ -601,6 +601,34 @@ internal sealed class MainForm : Form
         finally { privateReadCancellation = null; }
     }
 
+    private async Task<(MappedCommand? Command, VoiceReply? Failure)> ResolveRunAlias(string text)
+    {
+        static VoiceReply Unavailable(string detail) =>
+            new("That saved command is unavailable.", detail + " Nothing was sent.", true, null);
+        if (CommandAlias.MappedPhrase(text) is not string phrase)
+            return (null, Unavailable("Use Serendipity: run followed by a saved phrase."));
+        if (agentQueue.AccountId is null)
+            return (null, Unavailable("Connect your Kind Robots account to use saved commands."));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        privateReadCancellation = cancel;
+        privateResponse = true;
+        try
+        {
+            var registry = await agentQueue.ReadCommandsAsync(cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            return CommandAlias.Resolve(registry, phrase) is MappedCommand mapped
+                ? (mapped, null)
+                : (null, Unavailable("No saved command \"" + phrase + "\" in this account. Add it in Projects > Serendipity > Commands."));
+        }
+        catch
+        {
+            if (!exiting && !IsDisposed && agentQueue.AccountId is null)
+                accountState.Text = "Agent queue disconnected";
+            return (null, Unavailable("The command registry could not be read."));
+        }
+        finally { privateReadCancellation = null; }
+    }
+
     private async Task SubmitAgentWork()
     {
         if (sending || listener is not null || capture is not null || transcribing || musicCancellation is not null || pending is not null) return;
@@ -680,35 +708,58 @@ internal sealed class MainForm : Form
         sending = true; UpdateControls();
         try
         {
-            VoiceReply reply;
-            if (pending is null && AgentQueueTurn.DelegateDraft(command.Text) is AgentDraft draft)
-            {
-                delegation = draft;
-                privateResponse = true;
-                reply = new VoiceReply("Review the agent instruction on screen.", draft.Description +
-                    (agentQueue.DispatchEnabled ? "\r\nConfirm agent work to queue it." : "\r\nConnect an account with dispatch enabled first."), true, null);
-            }
-            else if (pending is null && AgentQueueTurn.IsQueueRead(command.Text))
-            {
-                reply = await ReadPrivateQueue();
-                if (turnGeneration != generation || exiting || IsDisposed) return;
-            }
-            else
+            async Task<VoiceReply?> SendRelay(string text)
             {
                 var health = await client.HealthAsync(token.Text, lifetime.Token);
                 connection.Text = "Connected: " + health.Mode;
                 if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
                 {
                     response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
-                    return;
+                    return null;
                 }
-                pending ??= CommandEnvelope.Create(command.Text);
+                pending ??= CommandEnvelope.Create(text);
                 pendingBoot ??= health.BootId;
-                reply = speechLease is null
+                var relayed = speechLease is null
                     ? await client.SendAsync(token.Text, pending, lifetime.Token)
                     : await speechLease.SendAsync(pending, lifetime.Token);
                 pending = null; pendingBoot = null;
+                return relayed;
             }
+            VoiceReply DraftReply(AgentDraft draft)
+            {
+                delegation = draft;
+                privateResponse = true;
+                return new VoiceReply("Review the agent instruction on screen.", draft.Description +
+                    (agentQueue.DispatchEnabled ? "\r\nConfirm agent work to queue it." : "\r\nConnect an account with dispatch enabled first."), true, null);
+            }
+
+            VoiceReply reply;
+            if (pending is null && CommandAlias.IsRun(command.Text))
+            {
+                // Reusable command: fresh account registry read; unknown aliases never reach the relay.
+                var mapped = await ResolveRunAlias(command.Text);
+                if (turnGeneration != generation || exiting || IsDisposed) return;
+                if (mapped.Failure is VoiceReply failure) reply = failure;
+                else if (mapped.Command!.Kind == MappedKind.AgentQueue)
+                {
+                    reply = await ReadPrivateQueue();
+                    if (turnGeneration != generation || exiting || IsDisposed) return;
+                }
+                else if (mapped.Command.Kind == MappedKind.Delegate) reply = DraftReply(mapped.Command.Draft!);
+                else if (await SendRelay(mapped.Command.Text!) is VoiceReply relayed) reply = relayed;
+                else return;
+            }
+            else if (pending is null && AgentQueueTurn.DelegateDraft(command.Text) is AgentDraft draft)
+            {
+                reply = DraftReply(draft);
+            }
+            else if (pending is null && AgentQueueTurn.IsQueueRead(command.Text))
+            {
+                reply = await ReadPrivateQueue();
+                if (turnGeneration != generation || exiting || IsDisposed) return;
+            }
+            else if (await SendRelay(command.Text) is VoiceReply relayed) reply = relayed;
+            else return;
             if (exiting || IsDisposed || turnGeneration != generation || (speechLease is not null && !speechLease.Valid)) return;
             receipt = reply;
             if (reply.BlockedReason is null && reply.RequiresConfirmation) musicOffer = reply.Music;

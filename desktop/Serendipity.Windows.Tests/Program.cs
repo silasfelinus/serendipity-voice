@@ -190,6 +190,44 @@ using (var dispatchClient = new AgentQueueClient(new DispatchHandler()))
 }
 Console.WriteLine("Private delegation and submission receipt checks passed.");
 
+// Reusable account commands: exact normalized phrases, allowlisted actions,
+// fresh account-bound registry reads, unknown aliases never reach the relay.
+Check(CommandAlias.IsRun("Serendipity: run morning check") && CommandAlias.IsRun("run") && !CommandAlias.IsRun("running late"), "run intent detection");
+Check(CommandAlias.MappedPhrase("Serendipity, run   Morning  Check?") == "morning check", "phrase normalization");
+Check(CommandAlias.MappedPhrase("Serendipity: run") is null && CommandAlias.MappedPhrase("run rm -rf /") is null, "invalid phrase rejected");
+Check(CommandAlias.MappedPhrase("turn butterflies on") is null, "non-run text unaffected");
+var registryHandler = new RegistryHandler();
+using (var registryClient = new AgentQueueClient(registryHandler))
+{
+    try { await registryClient.ReadCommandsAsync(); throw new Exception("registry read without account"); }
+    catch (InvalidOperationException) { }
+    await registryClient.ConnectAsync(sessionJwt);
+    var registry = await registryClient.ReadCommandsAsync();
+    Check(registryHandler.Calls.Last() == "https://kindrobots.org/api/serendipity/commands", "fixed registry endpoint");
+    Check(CommandAlias.Resolve(registry, "show work")?.Kind == MappedKind.AgentQueue, "queue mapping");
+    var mappedDraft = CommandAlias.Resolve(registry, "fix cards");
+    Check(mappedDraft?.Kind == MappedKind.Delegate && mappedDraft.Draft?.Description == "Fix the card layout", "delegate mapping opens draft");
+    Check(CommandAlias.Resolve(registry, "party")?.Text == "Serendipity: turn butterflies on", "local effect mapping");
+    Check(CommandAlias.Resolve(registry, "unknown phrase") is null, "unknown alias unresolved");
+    registryHandler.Mode = "bad-action";
+    try { await registryClient.ReadCommandsAsync(); throw new Exception("unlisted action accepted"); }
+    catch (InvalidDataException) { }
+    registryHandler.Mode = "duplicate";
+    try { await registryClient.ReadCommandsAsync(); throw new Exception("duplicate phrase accepted"); }
+    catch (InvalidDataException) { }
+    registryHandler.Mode = "other-account";
+    try { await registryClient.ReadCommandsAsync(); throw new Exception("foreign registry accepted"); }
+    catch (InvalidDataException) { }
+    Check(registryClient.AccountId is null, "registry account mismatch disconnects");
+    registryHandler.Mode = "ok";
+    await registryClient.ConnectAsync(sessionJwt);
+    registryHandler.Mode = "denied";
+    try { await registryClient.ReadCommandsAsync(); throw new Exception("denied registry accepted"); }
+    catch (AgentQueueAuthException) { }
+    Check(registryClient.AccountId is null, "denied registry disconnects");
+}
+Console.WriteLine("Reusable command alias and registry checks passed.");
+
 var selectedSpeaker = new AudioDestination("fixture-endpoint", "Paired Bluetooth speaker");
 var privateReply = new VoiceReply("Private task details", "Private transcript", true, null);
 Check(OutputPolicy.ReplyFor(privateReply, selectedSpeaker, false, false).SpokenText.Contains("on screen"), "selected speaker default generic");
@@ -286,6 +324,32 @@ sealed class QueueHandler : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(Status)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
+        });
+    }
+}
+
+sealed class RegistryHandler : HttpMessageHandler
+{
+    public string Mode { get; set; } = "ok";
+    public List<string> Calls { get; } = [];
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        var uri = request.RequestUri!.AbsoluteUri;
+        Calls.Add(uri);
+        if (Mode == "denied" && uri.EndsWith("/commands"))
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+        object body = uri.EndsWith("/todos")
+            ? new { success = true, data = new { userId = 17, count = 0, todos = Array.Empty<object>() } }
+            : new { success = true, data = new {
+                userId = Mode == "other-account" ? 18 : 17,
+                commands = new object[] {
+                    new { phrase = "show work", action = "agent-queue", instruction = (string?)null },
+                    new { phrase = "fix cards", action = "delegate", instruction = "Fix the card layout" },
+                    new { phrase = Mode == "duplicate" ? "show work" : "party", action = Mode == "bad-action" ? "shell" : "butterflies-on", instruction = (string?)null },
+                } } };
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
         });
     }
 }
