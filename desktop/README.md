@@ -137,3 +137,24 @@ in-memory wave stream, not a saved file, for explicit output selection.
 Real Echo pairing, audible playback, disconnect and acoustic behavior still
 require Ferngrotto hardware evidence. Echo is optional and does not block the
 core installer or local speech/music path.
+
+## Shared native/browser microphone lease (protocol foundation)
+
+The relay owns one exclusive expiring listening lease per runtime. Authenticated
+GET /api/listening reports the active source (browser, windows or null) and
+remaining milliseconds, never the lease secret. POST /api/listening/acquire
+accepts a random per-client UUID and source; contention returns 409. Renew and
+release require the exact client ID, source and lease ID. The authenticated
+/api/listening/command route also requires the current lease and the existing
+command UUID/timestamp; it rejects stale or competing speech before routing.
+All grants include bootId. Lease TTL is 15 seconds, measured by a monotonic clock.
+Clients must acquire before opening a microphone, renew at most every five
+seconds, stop locally before expiry (including suspended/background tabs), and
+release only after capture/recognition stops. No automatic takeover. Pause,
+logout, role loss, transport failure or restart must stop capture and discard
+late recognition. The existing typed route remains available; **this server
+foundation alone does not enforce capture ownership until both clients adopt
+it**. Browser capture must not silently use cloud speech recognition. No audio
+payloads, cloud account, public relay or credentials added by this change.
+
+Native Windows capture and wake now acquire the relay lease before opening a microphone. The heartbeat renews every four seconds, fails closed on network/identity errors, uses a conservative local deadline and discards recognition after ownership loss. Push-to-talk releases after recognition; explicitly reviewed text uses the typed command path. Automatically routed wake commands use the leased speech route; failed automatic dispatch is not replayed as typed input. The relay must be reachable for microphone capture, but typed input remains available. Browser adoption is still required for cross-client exclusivity.

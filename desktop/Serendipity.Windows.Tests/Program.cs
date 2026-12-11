@@ -202,6 +202,45 @@ try { OutputPolicy.Gain(101); throw new Exception("invalid gain accepted"); }
 catch (ArgumentOutOfRangeException) { }
 Console.WriteLine("Audio destination privacy and gain contract checks passed.");
 
+
+Check(ListeningSession.SafeDeadline(100, 15000) == 14100, "conservative lease deadline");
+try { ListeningSession.SafeDeadline(0, 1000); throw new Exception("short grant accepted"); }
+catch (InvalidDataException) { }
+var leaseHandler = new LeaseHandler();
+using (var leaseClient = new ProtocolClient(leaseHandler))
+{
+    var listening = await ListeningSession.AcquireAsync(leaseClient, token, CancellationToken.None);
+    Check(listening.Valid && listening.Identity.Source == "windows", "native lease acquired");
+    var spoken = CommandEnvelope.Create("turn butterflies on");
+    await listening.SendAsync(spoken, CancellationToken.None);
+    await listening.EndAsync();
+    Check(leaseHandler.Routes.SequenceEqual(new[] { "/api/listening/acquire", "/api/listening/command", "/api/listening/release" }), "speech route always leased");
+    Check(leaseHandler.IdentityMatched, "same client and lease ID on speech and release");
+}
+Console.WriteLine("Native microphone lease transport checks passed.");
+
+sealed class LeaseHandler : HttpMessageHandler
+{
+    private readonly Guid lease = Guid.NewGuid();
+    private Guid clientId;
+    public bool IdentityMatched { get; private set; } = true;
+    public List<string> Routes { get; } = [];
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        var route = request.RequestUri!.AbsolutePath;
+        Routes.Add(route);
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancel));
+        var data = json.RootElement;
+        if (route == "/api/listening/acquire") clientId = data.GetProperty("clientId").GetGuid();
+        else IdentityMatched &= data.GetProperty("clientId").GetGuid() == clientId &&
+            data.GetProperty("leaseId").GetGuid() == lease && data.GetProperty("source").GetString() == "windows";
+        var body = route == "/api/listening/command"
+            ? """{"spokenText":"ok","transcriptText":"ok","requiresConfirmation":false}"""
+            : JsonSerializer.Serialize(new { leaseId = lease, source = "windows", remainingMs = 15000, bootId = "fixture" });
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+}
+
 sealed class DispatchHandler : HttpMessageHandler
 {
     private string? previous;

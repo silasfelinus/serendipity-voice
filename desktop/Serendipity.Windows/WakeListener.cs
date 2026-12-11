@@ -15,12 +15,15 @@ public sealed class WakeListener : IDisposable
     private readonly CancellationTokenSource cancel = new();
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly IProgress<string> status;
+    private readonly Func<bool> ownsMicrophone;
     private int stopRequested;
     public Task<string?> Completion { get; }
 
-    public WakeListener(int index, IProgress<string> status)
+    public WakeListener(int index, IProgress<string> status, Func<bool>? ownsMicrophone = null)
     {
         this.status = status;
+        this.ownsMicrophone = ownsMicrophone ?? (() => true);
+        if (!this.ownsMicrophone()) throw new InvalidOperationException("Microphone ownership lost.");
         if (index < 0 || index >= WaveInEvent.DeviceCount)
             throw new ArgumentException("Select an available microphone.");
         input = new WaveInEvent
@@ -44,6 +47,7 @@ public sealed class WakeListener : IDisposable
 
     private void OnData(object? sender, WaveInEventArgs e)
     {
+        if (!ownsMicrophone()) { Stop(); return; }
         lock (gate)
         {
             if (Volatile.Read(ref stopRequested) != 0) return;
@@ -87,9 +91,9 @@ public sealed class WakeListener : IDisposable
             {
                 try
                 {
-                    if (cancel.IsCancellationRequested) return null;
+                    if (cancel.IsCancellationRequested || !ownsMicrophone()) return null;
                     var speech = LocalSpeech.Recognize(clip.Pcm);
-                    if (cancel.IsCancellationRequested) return null;
+                    if (cancel.IsCancellationRequested || !ownsMicrophone()) return null;
                     var decision = phrase.Accept(speech, clip.StartedAt, clip.EndedAt);
                     if (decision.Outcome == WakeOutcome.Command) return decision.Command;
                     if (decision.Outcome == WakeOutcome.WaitingForCommand)
