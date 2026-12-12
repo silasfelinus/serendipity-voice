@@ -9,7 +9,7 @@ let calls = 0
 const server = createLocalServer({
   token,
   config: loadRuntimeConfig({ SERENDIPITY_ENABLE_PROJECT_WORK: 'true',
-    SERENDIPITY_ENABLE_ART: 'true', SERENDIPITY_ENABLE_CHAT: 'true',
+    SERENDIPITY_ENABLE_ART: 'true', SERENDIPITY_ENABLE_CHAT: 'false',
     SERENDIPITY_KR_SERVICE_TOKEN: 'synthetic-test-admin', SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test' }),
   fetchImpl: async (url, init) => {
     calls++
@@ -42,7 +42,9 @@ try {
   assert.deepEqual(reply, await b.json())
   assert.equal(calls, 1)
   assert.equal((await post(packet('Serendipity: generate art of a fox'))).status, 200)
-  assert.equal((await post(packet('Serendipity: why is the relay cranky'))).status, 200)
+  const disabledChat = await post(packet('Serendipity: why is the relay cranky'))
+  assert.equal(disabledChat.status, 200)
+  assert.match((await disabledChat.json() as { spokenText: string }).spokenText, /stub mode/i)
   assert.equal(calls, 1)
 } finally {
   server.closeAllConnections()
