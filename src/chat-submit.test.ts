@@ -140,9 +140,22 @@ const queued = await submitChatRequest(config({}), chatRequest, async (url, init
   return { ok: true, status: 200, json: async () => ({
     success: true, data: { job: { id: 7, provider: 'ollama', model: 'qwen3:4b', status: 'PENDING' } },
   }) }
-})
+}, undefined, async () => {})
 assert.equal(queued.state, 'queued')
-assert.equal(queuedCalls, 2)
+assert.equal(queuedCalls, 5)
 assert.equal(queued.jobId, 7)
 assert.match(queued.message, /not ready/)
+let delayedReads = 0
+let delayedPosts = 0
+const delayed = await submitChatRequest(config({}), chatRequest, async (_url, init) => {
+  if (init.method === 'POST') delayedPosts++
+  else delayedReads++
+  return { ok: true, status: 200, json: async () => delayedReads === 2
+    ? done('A delayed local reply.')
+    : ({ success: true, data: { job: { id: 7, provider: 'ollama', model: 'qwen3:4b', status: 'CLAIMED' } } }) }
+}, undefined, async () => {})
+assert.equal(delayedPosts, 1)
+assert.equal(delayedReads, 2)
+assert.equal(delayed.state, 'done')
+assert.equal(delayed.message, 'A delayed local reply.')
 console.log('chat-submit: local queue checks passed')

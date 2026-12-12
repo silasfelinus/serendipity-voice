@@ -43,6 +43,31 @@ await runVoiceRequest(command, new Date(), { ...config, enableDreamReads: false 
 await runVoiceRequest('Serendipity: tell a fantasy story', new Date(), config, fetchRows([row]))
 await runVoiceRequest(command, new Date(), { ...config, kindRobotsBaseUrl: 'http://external.example' }, fetchRows([row]))
 assert.equal(calls, before)
+const generationConfig = { ...config, enableChat: true }
+let writes = 0
+const generationFetch: FetchLike = async (url, init) => {
+  if (init.method === 'GET') return fetchRows([row])(url, init)
+  writes++
+  assert.equal(url, 'https://kr.test/api/text-jobs')
+  assert.equal(init.headers['x-admin-token'], 'synthetic-admin')
+  const job = JSON.parse(init.body ?? '{}')
+  assert.equal(job.provider, 'ollama')
+  assert.equal(job.model, 'qwen3:4b')
+  assert.match(job.messages[0].content, /draft/)
+  assert.equal(JSON.parse(job.messages[1].content).dream, 'Redwood Library')
+  return { ok: true, status: 201, json: async () => ({
+    success: true, data: { job: { id: 8, provider: 'ollama', model: 'qwen3:4b', status: 'DONE',
+      result: { text: 'A tiny lantern awoke among the shelves.' } } },
+  }) }
+}
+const generated = await runVoiceRequest(command, new Date(), generationConfig, generationFetch)
+assert.equal(writes, 1)
+assert.equal(generated.requiresConfirmation, true)
+assert.match(generated.spokenText, /Story draft: A tiny lantern/)
+assert.match(generated.transcriptText, /No Dream or story run was modified/)
+await runVoiceRequest(command, new Date(), generationConfig, fetchRows([{ ...row, isPublic: false }]))
+await runVoiceRequest('Serendipity: tell a fantasy story', new Date(), generationConfig, generationFetch)
+assert.equal(writes, 1)
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'serendipity-bridge-music-'))
 try {
   fs.writeFileSync(path.join(root, 'Robot Fox Anthem.mp3'), 'fixture')
