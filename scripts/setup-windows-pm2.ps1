@@ -50,13 +50,29 @@ function Assert-Neighbors($apps) {
         }
     }
 }
+# tsx may launch the actual Node listener as a child of its PM2 PID.
+function Test-VoiceProcess([int]$candidate, [int]$root) {
+    if ($candidate -le 0 -or $root -le 0) { return $false }
+    $seen = @{}
+    for ($depth = 0; $depth -lt 8; $depth++) {
+        if ($candidate -eq $root) { return $true }
+        if ($candidate -le 0 -or $seen.ContainsKey($candidate)) { return $false }
+        $seen[$candidate] = $true
+        $child = Get-CimInstance Win32_Process -Filter "ProcessId = $candidate" -ErrorAction Stop
+        if (-not $child -or $child.Name -ne 'node.exe') { return $false }
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($child.ParentProcessId)" -ErrorAction Stop
+        if (-not $parent -or $parent.CreationDate -gt $child.CreationDate) { return $false }
+        $candidate = [int]$parent.ProcessId
+    }
+    return $false
+}
 function Assert-Port($voices) {
     $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object { $_.LocalPort -eq 4173 })
     foreach ($listener in $listeners) {
         $address = $null
         if (-not [Net.IPAddress]::TryParse($listener.LocalAddress, [ref]$address) -or
             -not [Net.IPAddress]::IsLoopback($address) -or
-            $voices.Count -ne 1 -or $listener.OwningProcess -ne $voices[0].pid) {
+            $voices.Count -ne 1 -or -not (Test-VoiceProcess $listener.OwningProcess $voices[0].pid)) {
             throw 'Port 4173 is occupied by a non-loopback or unverified listener.'
         }
     }
@@ -111,7 +127,7 @@ try {
             Assert-Config $voiceAfter[0]
             Assert-Port $voiceAfter
             $bound = @(Get-NetTCPConnection -State Listen -ErrorAction Stop |
-                Where-Object { $_.LocalPort -eq 4173 -and $_.LocalAddress -eq '127.0.0.1' -and $_.OwningProcess -eq $voiceAfter[0].pid })
+                Where-Object { $_.LocalPort -eq 4173 -and $_.LocalAddress -eq '127.0.0.1' -and (Test-VoiceProcess $_.OwningProcess $voiceAfter[0].pid) })
             if ($bound.Count -eq 1) { break }
         }
         if ([DateTime]::UtcNow -ge $deadline) { throw 'Voice loopback listener not verified.' }
