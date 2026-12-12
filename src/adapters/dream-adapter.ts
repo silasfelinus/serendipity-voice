@@ -2,6 +2,7 @@ import type { SerendipityVoiceRequest } from '../voice-router.js'
 import { makeVoiceResponse, type VoiceResponse } from '../voice-response.js'
 import type { RuntimeConfig } from '../runtime-config.js'
 import type { FetchLike } from '../art-submit.js'
+import { submitChatRequest } from '../chat-submit.js'
 
 function displaySlug(slug?: string): string {
   return slug?.replace(/-/g, ' ') || 'the dream'
@@ -38,7 +39,7 @@ function clean(value: unknown, limit: number): string {
 }
 
 // A named existing Dream can supply public story context, never a live run.
-// No credentials, private data, relation traversal or generation.
+// Reads stay anonymous; optional draft generation uses only the shared local queue.
 export async function readDreamContext(
   request: SerendipityVoiceRequest,
   config: RuntimeConfig,
@@ -75,6 +76,16 @@ export async function readDreamContext(
     const title = clean(dream?.title, 100)
     const description = clean(dream?.description, 300)
     if (!title) return unavailable('The Dream response did not contain a title.')
+    if (config.enableChat && config.krServiceToken) {
+      const generated = await submitChatRequest(config, request, fetchImpl, { title, description })
+      const message = generated.ok ? 'Story draft: ' + generated.message : generated.message
+      return makeVoiceResponse({
+        request, adapter: 'dream', spokenText: message,
+        transcriptText: 'Public Dream context: ' + title + '\n' + description +
+          '\n' + message + '\nDraft only. No Dream or story run was modified.',
+        requiresConfirmation: true,
+      })
+    }
     return makeVoiceResponse({
       request, adapter: 'dream',
       spokenText: 'I found the public Dream ' + title + '. ' + (description || 'No description is available.') +
