@@ -7,6 +7,7 @@ export type RuntimeConfig = {
   mode: RuntimeMode
   enableArt: boolean
   enableChat: boolean
+  textModel?: string
   enableMusic: boolean
   enableProjectWork: boolean
   enableDreamReads: boolean
@@ -55,6 +56,9 @@ export function loadRuntimeConfig(env: RuntimeEnv = process.env): RuntimeConfig 
     conductorRepo: env.SERENDIPITY_CONDUCTOR_REPO?.trim() || 'silasfelinus/conductor',
     artSubmitMode: parseArtSubmitMode(env.SERENDIPITY_ART_SUBMIT_MODE),
   }
+
+  const textModel = optionalString(env.SERENDIPITY_TEXT_MODEL)
+  if (textModel) config.textModel = textModel
 
   const musicLibraryRoot = optionalString(env.SERENDIPITY_MUSIC_LIBRARY_ROOT)
   if (musicLibraryRoot) config.musicLibraryRoot = musicLibraryRoot

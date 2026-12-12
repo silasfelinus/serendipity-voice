@@ -5,6 +5,10 @@ import { loadRuntimeConfig } from './runtime-config.js'
 import { parseSerendipityVoiceRequest } from './voice-router.js'
 import type { FetchLike } from './art-submit.js'
 
+function done(text: string) {
+  return { success: true, data: { job: { id: 7, provider: 'ollama', model: 'qwen3:4b', status: 'DONE', result: { text } } } }
+}
+
 function config(env: Record<string, string>) {
   return loadRuntimeConfig({
     SERENDIPITY_ENABLE_CHAT: 'true',
@@ -52,13 +56,13 @@ const chatFetch: FetchLike = async (url, init) => {
   return {
     ok: true,
     status: 200,
-    json: async () => ({ success: true, data: { content: 'The relay just needs a snack.' } }),
+    json: async () => (done('The relay just needs a snack.')),
   }
 }
 const chatOutcome = await submitChatRequest(config({}), chatRequest, chatFetch)
 assert.equal(chatOutcome.ok, true)
 assert.equal(chatOutcome.message, 'The relay just needs a snack.')
-assert.equal(chatUrl, 'https://kr.test/api/botcafe/chat')
+assert.equal(chatUrl, 'https://kr.test/api/text-jobs')
 assert.equal(chatHeaders['X-KR-API-Token'], 'svc-token')
 const chatMessages = chatBody.messages as Array<{ role: string; content: string }>
 assert.equal(chatMessages[0]?.role, 'system')
@@ -83,7 +87,7 @@ const characterFetch: FetchLike = async (url, init) => {
     }
   }
   postedMessages = JSON.parse(init.body ?? '').messages
-  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'Roll for initiative!' } }) }
+  return { ok: true, status: 200, json: async () => (done('Roll for initiative!')) }
 }
 const characterOutcome = await submitChatRequest(config({}), characterRequest, characterFetch)
 assert.equal(characterOutcome.ok, true)
@@ -99,7 +103,7 @@ const unmatchedFetch: FetchLike = async (url, init) => {
     return { ok: true, status: 200, json: async () => ({ success: true, data: [] }) }
   }
   postedMessages = JSON.parse(init.body ?? '').messages
-  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'Hello, adventurer.' } }) }
+  return { ok: true, status: 200, json: async () => (done('Hello, adventurer.')) }
 }
 const unmatched = await submitChatRequest(config({}), characterRequest, unmatchedFetch)
 assert.equal(unmatched.ok, true)
@@ -114,16 +118,31 @@ const failFetch: FetchLike = async () => ({
 })
 const failed = await submitChatRequest(config({}), chatRequest, failFetch)
 assert.equal(failed.ok, false)
-assert.match(failed.message, /Not enough mana/)
+assert.match(failed.message, /rejected.*402/)
 
 // Empty content is treated as a failure, not a silent empty reply.
 const emptyFetch: FetchLike = async () => ({
   ok: true,
   status: 200,
-  json: async () => ({ success: true, data: { content: '   ' } }),
+  json: async () => (done('   ')),
 })
 const empty = await submitChatRequest(config({}), chatRequest, emptyFetch)
 assert.equal(empty.ok, false)
 assert.match(empty.message, /no content/i)
 
-console.log('chat-submit: 20 checks passed')
+assert.equal(chatBody.provider, 'ollama')
+assert.equal(chatBody.priority, 100)
+assert.match(String(chatBody.idempotencyKey), /^voice:/)
+let queuedCalls = 0
+const queued = await submitChatRequest(config({}), chatRequest, async (url, init) => {
+  queuedCalls++
+  assert.match(url, /\/api\/text-jobs(?:\/7)?$/)
+  return { ok: true, status: 200, json: async () => ({
+    success: true, data: { job: { id: 7, provider: 'ollama', model: 'qwen3:4b', status: 'PENDING' } },
+  }) }
+})
+assert.equal(queued.state, 'queued')
+assert.equal(queuedCalls, 2)
+assert.equal(queued.jobId, 7)
+assert.match(queued.message, /not ready/)
+console.log('chat-submit: local queue checks passed')
