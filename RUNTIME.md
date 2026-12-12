@@ -23,3 +23,42 @@ rather than claiming byte-identical builds across SDK patches.
 
 Scoped PM2 cutover and logon recovery are separate from the desktop installer.
 Do not modify the shared PM2 dump or start another daemon.
+
+## Scoped PM2 cutover and logon recovery
+
+Run Conductor's read-only serendipity-preflight.ps1 first. Confirm the actual
+shared PM2_HOME and owner session; the path below is illustrative, not a host
+receipt. Use Windows PowerShell 5.1 in the voice checkout.
+
+```powershell
+npm ci
+.\scripts\setup-windows-pm2.ps1 -Pm2Home C:\ProgramData\pm2\home
+# After explicit host approval:
+.\scripts\setup-windows-pm2.ps1 -Pm2Home C:\ProgramData\pm2\home -Apply
+# Optional, after confirming the existing PM2 startup owner:
+.\scripts\register-serendipity-logon.ps1 -Pm2Home C:\ProgramData\pm2\home -Apply
+```
+
+Configure the local token in the runtime's private .env before applying; no
+credential values are printed. Port 4173 is required for the desktop client.
+The script refuses absent/stale daemon PID, missing shared neighbors,
+duplicate voice entries, a running legacy tunnel or foreign listener.
+It starts only voice or restarts the existing matching entry if stopped
+(or if -RestartVoice is explicitly requested). An online matching entry is
+left alone. The script verifies loopback binding and unchanged neighbor
+PID/status after a change. A legacy tunnel must be stopped separately only
+after explicit approval. A PID precheck cannot eliminate a daemon crash race
+in the PM2 CLI itself; run only in the verified existing daemon owner session.
+
+Recovery registers only a separately named per-user task, not a PM2 startup
+replacement. It waits up to 120 seconds for the existing daemon, refuses
+missing neighbors, and never intentionally launches a new daemon. Repeat
+registration is a no-op for the same definition, otherwise refuses overwrite.
+The interactive desktop microphone app is not automatically launched.
+
+For rollback, disable the named Serendipity recovery task (if registered)
+and stop only serendipity-voice in the confirmed shared daemon. Keep the
+existing startup owner, dump, neighboring processes and unrelated tasks.
+Check authenticated /api/health in the desktop client and verify a new bootId
+after an explicit restart; do not paste the token into a URL or log.
+Actual host install, logon recovery and physical input/output remain untested.
