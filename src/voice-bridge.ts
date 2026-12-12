@@ -51,9 +51,10 @@ export async function runVoiceRequest(
     } else {
       result = {
         ...result,
-        transcriptText: `${result.transcriptText}\n\nChat submit error: ${outcome.message}`,
+        spokenText: outcome.message,
+        transcriptText: `${result.transcriptText}\n\nLocal text status: ${outcome.message}`,
       }
-      publishMessage('system', `Chat submit error: ${outcome.message}`, now)
+      publishMessage('system', `Local text status: ${outcome.state ?? 'failed'}`, now)
     }
   }
 

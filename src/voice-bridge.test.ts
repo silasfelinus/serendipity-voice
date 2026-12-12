@@ -67,7 +67,7 @@ const chatConfig = loadRuntimeConfig({
 })
 const chatFetch: FetchLike = async (_url, init) => {
   assert.equal(init.headers['x-admin-token'], 'test-token')
-  return { ok: true, status: 200, json: async () => ({ success: true, data: { content: 'The relay just needs a snack.' } }) }
+  return { ok: true, status: 200, json: async () => ({ success: true, data: { job: { id: 7, provider: 'ollama', model: 'qwen3:4b', status: 'DONE', result: { text: 'The relay just needs a snack.' } } } }) }
 }
 const chatReal = await runVoiceRequest(
   'Serendipity: why is the relay cranky',

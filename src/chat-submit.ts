@@ -1,18 +1,4 @@
-// Real chat/character submission to Kind Robots.
-//
-// Turns a chat or character voice request into an authenticated call to
-// kind_robots' bot-cafe text-completion endpoint (POST /api/botcafe/chat).
-// Gated behind config.enableChat + a service token, exactly like art
-// submission (art-submit.ts): with either missing, the runtime stays
-// draft/stub-only (see adapters/chat-adapter.ts and
-// adapters/character-adapter.ts). The service token authenticates as the KR
-// beta-admin user via the same alias headers art-submit already sends.
-//
-// A character request first looks up the named Bot by slug/name (GET
-// /api/bots) and uses its `prompt` field as the system prompt, so replies
-// stay in that character's voice. An unmatched or missing character name
-// falls back to a generic AMI assistant persona.
-
+import { randomUUID } from 'node:crypto'
 import type { RuntimeConfig } from './runtime-config.js'
 import type { SerendipityVoiceRequest } from './voice-router.js'
 import { krAuthHeaders } from './kind-robots-headers.js'
@@ -23,6 +9,8 @@ export type ChatSubmitOutcome = {
   ok: boolean
   message: string
   characterName?: string | undefined
+  state?: 'done' | 'queued' | 'unknown' | 'failed'
+  jobId?: number
 }
 
 const SPEECH_STYLE_SUFFIX = 'Answer in 1-3 short, conversational sentences suitable for text-to-speech.'
@@ -31,11 +19,6 @@ const DEFAULT_SYSTEM_PROMPT = `You are AMI, the Serendipity voice assistant. ${S
 
 function record(data: unknown): Record<string, unknown> | undefined {
   return data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined
-}
-
-function readMessage(data: unknown): string | undefined {
-  const message = record(data)?.message
-  return typeof message === 'string' ? message : undefined
 }
 
 function slugify(value: string): string {
@@ -53,7 +36,7 @@ async function findBotBySlug(
   slug: string,
   doFetch: FetchLike,
 ): Promise<BotLookup | undefined> {
-  const res = await doFetch(`${base}/api/bots?pageSize=200`, { method: 'GET', headers })
+  const res = await doFetch(`${base}/api/bots?pageSize=200`, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(5000) })
   if (!res.ok) return undefined
 
   const data = await res.json().catch(() => undefined)
@@ -110,34 +93,72 @@ export async function submitChatRequest(
   const doFetch = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
   if (!doFetch) return { ok: false, message: 'No fetch implementation available.' }
 
-  const base = config.kindRobotsBaseUrl.replace(/\/+$/, '')
-  const headers = krAuthHeaders(config.krServiceToken)
-
-  const { systemPrompt, characterName } = await resolveSystemPrompt(base, headers, request, doFetch)
-
+  let jobId: number | undefined
+  let characterName: string | undefined
   try {
-    const res = await doFetch(`${base}/api/botcafe/chat`, {
-      method: 'POST',
-      headers,
+    const origin = new URL(config.kindRobotsBaseUrl)
+    if (origin.username || origin.password || origin.search || origin.hash ||
+      (origin.protocol !== 'https:' && !(origin.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)))) {
+      return { ok: false, state: 'failed', message: 'Local text queue requires a trusted HTTPS or loopback origin.' }
+    }
+    const base = origin.origin
+    const headers = krAuthHeaders(config.krServiceToken)
+    const persona = await resolveSystemPrompt(base, headers, request, doFetch)
+    characterName = persona.characterName
+    const idempotencyKey = 'voice:' + randomUUID()
+    const res = await doFetch(`${base}/api/text-jobs`, {
+      method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
+        provider: 'ollama', model: config.textModel ?? 'qwen3:4b',
         messages: [
-          { role: 'system', content: systemPrompt },
+          { role: 'system', content: persona.systemPrompt },
           { role: 'user', content: prompt },
         ],
+        format: 'text', maxTokens: 256, priority: 100,
+        deadlineAt: new Date(Date.now() + 120_000).toISOString(), idempotencyKey,
       }),
     })
-    const data = await res.json().catch(() => undefined)
-    if (!res.ok) {
-      return { ok: false, message: readMessage(data) ?? `Chat request failed (${res.status}).`, characterName }
+    const payload = record(await res.json().catch(() => undefined))
+    if (!res.ok) return { ok: false, state: 'failed', message: `Local text queue rejected the request (${res.status}).`, characterName }
+    const job = record(record(payload?.data)?.job)
+    if (payload?.success !== true || typeof job?.id !== 'number' || !Number.isSafeInteger(job.id) || job.id <= 0 ||
+      job.provider !== 'ollama' || job.model !== (config.textModel ?? 'qwen3:4b')) {
+      return { ok: false, state: 'unknown', message: 'Local text queue submission could not be confirmed; check the queue before retrying.', characterName }
     }
-
-    const content = record(record(data)?.data)?.content
-    if (typeof content !== 'string' || !content.trim()) {
-      return { ok: false, message: 'Chat request returned no content.', characterName }
+    jobId = job.id
+    const outcome = (row: Record<string, unknown>): ChatSubmitOutcome | undefined => {
+      if (row.id !== jobId || row.provider !== 'ollama' || row.model !== (config.textModel ?? 'qwen3:4b')) {
+        return { ok: false, state: 'unknown', jobId: jobId!, message: 'Local text receipt did not match the submitted job.', characterName }
+      }
+      if (row.status === 'DONE') {
+        const content = record(row.result)?.text
+        return typeof content === 'string' && content.trim()
+          ? { ok: true, state: 'done', jobId: jobId!, message: content.trim(), characterName }
+          : { ok: false, state: 'failed', jobId: jobId!, message: 'Local text job returned no content.', characterName }
+      }
+      if (row.status === 'FAILED' || row.status === 'CANCELLED')
+        return { ok: false, state: 'failed', jobId: jobId!, message: `Local text job ${jobId} did not complete.`, characterName }
+      if (row.status !== 'PENDING' && row.status !== 'CLAIMED')
+        return { ok: false, state: 'unknown', jobId: jobId!, message: 'Local text job state was not recognized.', characterName }
+      return undefined
     }
-
-    return { ok: true, message: content.trim(), characterName }
-  } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : 'Chat submit failed.', characterName }
+    const initial = outcome(job)
+    if (initial) return initial
+    // Bound the voice wait; never spin up another engine or retry the POST.
+    const read = await doFetch(`${base}/api/text-jobs/${jobId}`, {
+      method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(5000),
+    })
+    const receipt = record(await read.json().catch(() => undefined))
+    const row = record(record(receipt?.data)?.job)
+    if (read.ok && receipt?.success === true && row) {
+      const result = outcome(row)
+      if (result) return result
+    }
+    return { ok: false, state: 'queued', jobId, message: `Local text job ${jobId} is queued. Its reply is not ready yet; check the Text queue in Kind Robots.`, characterName }
+  } catch {
+    return jobId
+      ? { ok: false, state: 'queued', jobId, message: `Local text job ${jobId} was accepted; its result is unavailable right now.`, characterName }
+      : { ok: false, state: 'unknown', message: 'Local text request could not be confirmed. Check the queue before retrying.', characterName }
   }
 }
