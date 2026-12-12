@@ -46,3 +46,32 @@ jobs:
           & .\desktop\uninstall.ps1
           if ((Test-Path $installed) -or (Test-Path $link) -or -not (Test-Path $sentinel)) { throw 'Uninstall boundary failed.' }
           & .\desktop\uninstall.ps1
+      - name: Assemble versioned private Windows package
+        shell: powershell
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'serendipity-artifact'
+          & .\desktop\package.ps1 -PublishedDirectory .\desktop\publish -OutputDirectory $out -SourceCommit (git rev-parse HEAD)
+          $zip = @(Get-ChildItem -LiteralPath $out -Filter '*.zip')
+          if ($zip.Count -ne 1) { throw 'Expected one versioned package.' }
+          $unpack = Join-Path $env:RUNNER_TEMP 'serendipity-package-extracted'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $unpack
+          $manifest = Get-Content -Raw (Join-Path $unpack 'manifest.json') | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne (git rev-parse HEAD)) { throw 'Source receipt mismatch.' }
+          foreach ($entry in $manifest.sha256.PSObject.Properties) {
+            if ((Get-FileHash -LiteralPath (Join-Path $unpack $entry.Name)).Hash.ToLowerInvariant() -ne $entry.Value) {
+              throw 'Package hash mismatch.'
+            }
+          }
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'serendipity-package-install\Local'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'serendipity-package-install\Roaming'
+          & (Join-Path $unpack 'install.ps1') -PublishedDirectory $unpack
+          if (-not (Test-Path (Join-Path $env:LOCALAPPDATA 'KindRobots\Serendipity\Serendipity.Windows.exe'))) {
+            throw 'Packaged install failed.'
+          }
+          & (Join-Path $unpack 'uninstall.ps1')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serendipity-windows-${{ github.sha }}
+          path: ${{ runner.temp }}/serendipity-artifact/*
+          if-no-files-found: error
+          retention-days: 14
