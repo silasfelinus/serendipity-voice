@@ -99,4 +99,84 @@ try {
   await new Promise<void>(resolve => server.close(() => resolve()))
   resetBus()
 }
-console.log('local-server: HTTP authentication, limits and replay checks passed')
+// Exercise the actual authenticated HTTP entry, not just the adapter.
+let textPosts = 0
+let upstreamReads = 0
+const enabledConfig = loadRuntimeConfig({
+  SERENDIPITY_ENABLE_CHAT: 'true',
+  SERENDIPITY_ENABLE_ART: 'true',
+  SERENDIPITY_ENABLE_DREAM_READS: 'true',
+  SERENDIPITY_KR_SERVICE_TOKEN: 'synthetic-service-token',
+  SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
+})
+const enabledServer = createLocalServer({
+  token, config: enabledConfig,
+  fetchImpl: async (url, init) => {
+    if (init.method === 'GET') {
+      upstreamReads++
+      assert.equal(new URL(url).pathname, '/api/dreams')
+      assert.equal(init.headers['x-admin-token'], undefined)
+      return { ok: true, status: 200, json: async () => ({
+        success: true, count: 1, data: [{ title: 'Redwood Library',
+          slug: 'redwood-library', description: 'A library in the woods.',
+          isPublic: true, isActive: true, isMature: false }],
+      }) }
+    }
+    textPosts++
+    assert.equal(url, 'https://kr.test/api/text-jobs')
+    assert.equal(init.headers['x-admin-token'], 'synthetic-service-token')
+    const job = JSON.parse(init.body ?? '{}')
+    assert.equal(job.provider, 'ollama')
+    return { ok: true, status: 201, json: async () => ({
+      success: true, data: { job: { id: textPosts, provider: 'ollama',
+        model: 'qwen3:4b', status: 'DONE', result: { text: 'Local fixture reply.' } } },
+    }) }
+  },
+})
+await new Promise<void>(resolve => enabledServer.listen(0, '127.0.0.1', resolve))
+const enabledAddr = enabledServer.address()
+assert.ok(enabledAddr && typeof enabledAddr !== 'string')
+const enabledBase = 'http://127.0.0.1:' + enabledAddr.port
+const sendEnabled = (path: string, data: unknown, authorized = true) =>
+  fetch(enabledBase + path, { method: 'POST',
+    headers: authorized ? headers : { 'content-type': 'application/json' },
+    body: JSON.stringify(data) })
+const fresh = (text: string) => ({ text, requestId: randomUUID(), createdAt: Date.now() })
+try {
+  const health = await fetch(enabledBase + '/api/health', { headers })
+  assert.equal((await health.json() as { mode: string }).mode, 'local-text')
+  const chat = fresh('Serendipity: why is the relay cranky')
+  assert.equal((await sendEnabled('/api/handle', chat, false)).status, 401)
+  assert.equal(textPosts, 0)
+  const responses = await Promise.all([
+    sendEnabled('/api/handle', chat), sendEnabled('/api/handle', chat),
+  ])
+  for (const res of responses) {
+    assert.equal(res.status, 200)
+    assert.equal((await res.json() as { spokenText: string }).spokenText, 'Local fixture reply.')
+  }
+  assert.equal(textPosts, 1, 'replay must not create a second TextJob')
+  const native = { clientId: randomUUID(), source: 'windows' }
+  const grant = await (await sendEnabled('/api/listening/acquire', native)).json() as { leaseId: string }
+  const leased = { ...fresh('Serendipity: why is the relay cranky'), ...native, leaseId: grant.leaseId }
+  const speech = await sendEnabled('/api/listening/command', leased)
+  assert.equal(speech.status, 200)
+  assert.equal((await speech.json() as { spokenText: string }).spokenText, 'Local fixture reply.')
+  assert.equal(textPosts, 2)
+  assert.equal((await sendEnabled('/api/listening/release', { ...native, leaseId: grant.leaseId })).status, 200)
+  assert.equal((await sendEnabled('/api/listening/command', leased)).status, 409)
+  const dream = await sendEnabled('/api/handle', fresh('Serendipity: continue the Redwood Library dream'))
+  const story = await dream.json() as { spokenText: string; requiresConfirmation: boolean }
+  assert.match(story.spokenText, /Story draft: Local fixture reply/)
+  assert.equal(story.requiresConfirmation, true)
+  assert.equal(textPosts, 3)
+  assert.equal(upstreamReads, 1)
+  const art = await sendEnabled('/api/handle', fresh('Serendipity: generate art of a fox'))
+  assert.equal((await art.json() as { requiresConfirmation: boolean }).requiresConfirmation, true)
+  assert.equal(textPosts, 3, 'art remains a draft')
+} finally {
+  enabledServer.closeAllConnections()
+  await new Promise<void>(resolve => enabledServer.close(() => resolve()))
+  resetBus()
+}
+console.log('local-server: HTTP authentication, limits, replay and opt-in local text checks passed')

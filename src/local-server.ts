@@ -55,8 +55,10 @@ export function createLocalServer(options: Options) {
   const listener = new ListenerLease()
   const receipts = new Map<string, Receipt>()
   const allowed = new Set(options.origins ?? [])
-  // HTTP remains read/draft only until scoped adapter and confirmation work.
-  const config = { ...options.config, enableArt: false, enableChat: false }
+  // Only explicitly enabled local TextJobs may generate a response. Art stays
+  // draft-only; private Todo confirmation stays on the signed-in account path.
+  const config = { ...options.config, enableArt: false,
+    enableChat: options.config.enableChat && Boolean(options.config.krServiceToken) }
 
   async function once(data: Record<string, unknown>, fingerprint: string, run: () => Promise<unknown>) {
     const id = data.requestId
@@ -120,7 +122,7 @@ export function createLocalServer(options: Options) {
         if (!enabled) throw new HttpError(503, 'Local authentication is not configured')
         const auth = req.headers.authorization ?? ''
         if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
-        if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: 'draft-only' })
+        if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: config.enableChat ? 'local-text' : 'draft-only' })
         if (path === '/api/listening') return send(res, 200, { ...listener.status(), bootId })
         if (path === '/api/bus') return send(res, 200, { ...busSnapshot(), bootId })
         if (path === '/api/commands') return send(res, 200, { ...commandsSince(cursor(url)), bootId })

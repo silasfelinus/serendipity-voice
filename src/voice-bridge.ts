@@ -6,7 +6,7 @@
 // It is also where a chat/character request can be submitted
 // to Kind Robots — but only when the relevant feature is explicitly enabled
 // and a service token is configured. Art always stays a draft surfaced on
-// the view, and chat/character stay in stub mode.
+// the view; chat/character use only the shared local TextJob queue.
 
 import { readDreamContext } from './adapters/dream-adapter.js'
 import { handleVoiceRequest, looksLikeProjectWorkDraft } from './handle-voice-request.js'

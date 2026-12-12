@@ -62,7 +62,7 @@ export async function readDreamContext(
     url.searchParams.set('take', '48')
     url.searchParams.set('includeMature', 'false')
     const res = await (fetchImpl ?? (globalThis.fetch as unknown as FetchLike))(url.href, {
-      method: 'GET', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000), redirect: 'error',
+      method: 'GET', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(2000), redirect: 'error',
     })
     const data = record(await res.json())
     if (!res.ok || data?.success !== true || !Array.isArray(data.data))
