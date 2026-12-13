@@ -38,7 +38,7 @@ jobs:
         run: |
           $raw = '[{"name":"kr-relay","pm_id":2,"pid":123,"pm2_env":{"status":"online","pm_cwd":"C:\\test","pm_exec_path":"C:\\test\\app.js","env":{"Path":"fake","PATH":"fake-secret"}}}]'
           $safe = $raw | node scripts/pm2-inventory.cjs
-          if ($LASTEXITCODE -ne 0 -or $safe -match 'fake|PATH') { throw 'Inventory redaction failed' }
+          if ($LASTEXITCODE -ne 0 -or $safe -match 'fake|"PATH"\s*:') { throw 'Inventory redaction failed' }
           $apps = @($safe | ConvertFrom-Json)
           if ($apps.Count -ne 1 -or $apps[0].name -ne 'kr-relay' -or $apps[0].pid -ne 123 -or $apps[0].pm2_env.pm_exec_path -ne 'C:\test\app.js') { throw 'Inventory projection failed' }
           $bad = '{"secret":"synthetic"}' | node scripts/pm2-inventory.cjs
