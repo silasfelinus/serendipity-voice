@@ -11,7 +11,8 @@
     "dev:web": "tsx src/dev-web-server.ts",
     "setup:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows.ps1",
     "test": "tsx src/run-all-tests.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify:runtime": "tsx src/verify-local-runtime.ts"
   },
   "engines": {
     "node": ">=20"

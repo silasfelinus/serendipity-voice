@@ -62,3 +62,25 @@ existing startup owner, dump, neighboring processes and unrelated tasks.
 Check authenticated /api/health in the desktop client and verify a new bootId
 after an explicit restart; do not paste the token into a URL or log.
 Actual host install, logon recovery and physical input/output remain untested.
+
+## Read-only live runtime receipt
+
+From the actual voice checkout on Ferngrotto after the authorized setup,
+run `npm run verify:runtime -- --require-local-text`. This reads the existing
+local credential via the runtime's env loader, checks the fixed loopback
+health endpoint and both rejected-auth cases, approved browser origin and
+private-network preflight, listener status and retired Alexa input. It outputs
+only booleans, mode, listener source and UTC timestamp; never a credential,
+boot ID, command, transcript or lease identifier. Set
+SERENDIPITY_VERIFY_ORIGIN to the exact configured HTTPS origin if different
+from https://kindrobots.org. No audio opens, no lease is acquired and no
+generation or Todo is requested. Save the JSON result alongside the separate
+Conductor read-only host inventory. A green result is a protocol prerequisite,
+not microphone, live inference, GPU, PM2 or end-to-end acceptance.
+
+For the physical trial, use a private test account and synthetic prompt;
+verify native pause before starting the browser listener, rejected takeover
+while either is listening, browser permission denial and offline stop.
+Check a spoken response and a confirmed private work-order receipt; do not
+record the voice or send private transcripts. Compare neighboring PM2 PIDs
+and status across restart using the existing scoped setup and preflight.
