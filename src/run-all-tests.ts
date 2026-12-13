@@ -13,4 +13,6 @@ await import('./local-server.test.js')
 await import('./project-http.test.js')
 await import('./dream-context.test.js')
 
+await import('./verify-local-runtime.test.js')
+
 console.log('all tests imported successfully')
