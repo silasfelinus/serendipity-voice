@@ -40,7 +40,17 @@ function Get-Apps {
     $raw = & $pm2 jlist 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) { throw 'PM2 inventory unavailable.' }
     Assert-Daemon
-    try { $apps = @($raw | ConvertFrom-Json) } catch { throw 'PM2 inventory invalid.' }
+    # Node accepts case-distinct environment keys that PowerShell 5.1 rejects.
+    # Only pass the process metadata needed for safety checks to PowerShell.
+    $previousEncoding = $OutputEncoding
+    try {
+        $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $safe = $raw | & $node (Join-Path $PSScriptRoot 'pm2-inventory.cjs') 2>$null | Out-String
+        if ($LASTEXITCODE -ne 0) { throw 'PM2 inventory invalid.' }
+        $apps = @($safe | ConvertFrom-Json)
+    } catch { throw 'PM2 inventory invalid.' }
+    finally { $OutputEncoding = $previousEncoding }
+    Assert-Daemon
     return $apps
 }
 function Assert-Neighbors($apps) {
