@@ -79,6 +79,7 @@ document.querySelector('#loadCharacters').addEventListener('click', async () => 
 })
 
 let latestResult = null
+let activeReply = 0
 const history = []
 
 function pretty(value) {
@@ -164,6 +165,7 @@ function renderHistory() {
     button.append(title, text)
     button.addEventListener('click', () => {
       utterance.value = item.text
+      activeReply++
       renderResult(item.result, false)
       setStatus('Restored a previous local result.')
     })
@@ -212,8 +214,45 @@ function renderActiveTab() {
   renderFieldCards(latestResult)
 }
 
+async function followReply(requestId, generation, initial, credential) {
+  const until = Date.now() + 4 * 60_000
+  let previous = initial
+  while (generation === activeReply && token.value === credential && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    if (generation !== activeReply || token.value !== credential) return
+    try {
+      const response = await fetch('/api/replies/' + requestId, {
+        headers: { authorization: 'Bearer ' + credential }, signal: AbortSignal.timeout(3500),
+      })
+      if (generation !== activeReply || token.value !== credential) return
+      if (response.status === 401 || response.status === 404) {
+        setStatus('Reply session ended. Check the existing TextJob; do not resend automatically.')
+        return
+      }
+      if (!response.ok) continue
+      const result = await response.json()
+      if (generation !== activeReply || token.value !== credential) return
+      const item = history.find(entry => entry.result === previous)
+      if (item) item.result = result
+      previous = result
+      renderResult(result, false)
+      renderHistory()
+      if (result.textJob?.state !== 'queued') {
+        setStatus(result.textJob?.state === 'done' ? 'Reply received. Read reply to play your selected local voice.' : 'Text job did not complete.')
+        return
+      }
+      setStatus('Waiting for the local text worker…')
+    } catch { /* Keep following the existing receipt on transient errors. */ }
+  }
+  if (generation === activeReply && token.value === credential)
+    setStatus('Reply wait expired. The durable TextJob remains in Kind Robots.')
+}
+
 async function handle() {
   if (run.disabled) return
+  const generation = ++activeReply
+  const credential = token.value
+  const requestId = crypto.randomUUID()
   setBusy(true)
 
   try {
@@ -225,14 +264,18 @@ async function handle() {
     } else if (!/^serendipity\\s*:/i.test(text)) text = 'Serendipity: ' + text
     const response = await fetch('/api/handle', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token.value },
-      body: JSON.stringify({ text, requestId: crypto.randomUUID(), createdAt: Date.now() }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential },
+      body: JSON.stringify({ text, requestId, createdAt: Date.now() }),
     })
 
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'Request failed')
+    if (generation !== activeReply || token.value !== credential) return
     renderResult(result)
-    setStatus('Runtime replied. Queued generation may still be pending.')
+    if (result.textJob?.state === 'queued') {
+      setStatus('Waiting for the local text worker…')
+      void followReply(requestId, generation, result, credential)
+    } else setStatus('Runtime replied.')
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Request failed.')
   } finally {

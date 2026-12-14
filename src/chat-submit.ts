@@ -183,3 +183,46 @@ export async function submitChatRequest(
       : { ok: false, state: 'unknown', message: 'Local text request could not be confirmed. Check the queue before retrying.', characterName }
   }
 }
+
+
+// Read only a previously confirmed job. The caller owns the original receipt;
+// never accept a raw client-supplied TextJob ID as authority to read a result.
+export async function readQueuedChatReply(
+  config: RuntimeConfig, jobId: number, fetchImpl?: FetchLike,
+): Promise<ChatSubmitOutcome> {
+  const queued = { ok: false, state: 'queued' as const, jobId, message: 'Waiting for the local text worker.' }
+  const failed = (message: string): ChatSubmitOutcome => ({ ok: false, state: 'failed', jobId, message })
+  if (!config.enableChat || !config.krServiceToken || !Number.isSafeInteger(jobId) || jobId <= 0)
+    return failed('Local text reply is unavailable.')
+  try {
+    const origin = new URL(config.kindRobotsBaseUrl)
+    if (origin.username || origin.password || origin.search || origin.hash ||
+      (origin.protocol !== 'https:' && !(origin.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))))
+      return failed('Local text queue origin is invalid.')
+    const doFetch = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
+    const res = await doFetch(origin.origin + '/api/text-jobs/' + jobId, {
+      method: 'GET', headers: krAuthHeaders(config.krServiceToken), redirect: 'error',
+      signal: AbortSignal.timeout(2000),
+    })
+    if (res.status === 401 || res.status === 403 || res.status === 404)
+      return failed('Local text receipt is no longer accessible.')
+    if (!res.ok) return queued
+    const payload = record(await res.json().catch(() => undefined))
+    const row = record(record(payload?.data)?.job)
+    if (payload?.success !== true || row?.id !== jobId ||
+        row.provider !== 'ollama' || row.model !== (config.textModel ?? 'qwen3:4b'))
+      return failed('Local text receipt did not match the submitted job.')
+    if (row.status === 'DONE') {
+      const text = record(row.result)?.text
+      return typeof text === 'string' && text.trim()
+        ? { ok: true, state: 'done', jobId, message: text.trim() }
+        : failed('Local text job returned no content.')
+    }
+    if (row.status === 'FAILED' || row.status === 'CANCELLED')
+      return failed('Local text job ' + jobId + ' did not complete.')
+    if (row.status !== 'PENDING' && row.status !== 'CLAIMED')
+      return failed('Local text job state was not recognized.')
+    return { ...queued, message: row.status === 'CLAIMED' ? 'Text worker claimed your request.' : queued.message }
+  } catch { return queued }
+}

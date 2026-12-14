@@ -104,6 +104,8 @@ try {
 // Exercise the actual authenticated HTTP entry, not just the adapter.
 let textPosts = 0
 let upstreamReads = 0
+let queueNextChat = false
+let resultReads = 0
 const enabledConfig = loadRuntimeConfig({
   SERENDIPITY_ENABLE_CHAT: 'true',
   SERENDIPITY_ENABLE_ART: 'true',
@@ -115,6 +117,13 @@ const enabledServer = createLocalServer({
   token, config: enabledConfig,
   fetchImpl: async (url, init) => {
     if (init.method === 'GET') {
+      if (new URL(url).pathname.startsWith('/api/text-jobs/')) {
+        resultReads++
+        if (resultReads === 1) return { ok: false, status: 503, json: async () => ({}) }
+        return { ok: true, status: 200, json: async () => ({ success: true, data: { job: {
+          id: textPosts, provider: 'ollama', model: 'qwen3:4b', status: 'DONE', result: { text: 'Delayed fixture reply.' },
+        } } }) }
+      }
       if (new URL(url).pathname === '/api/bots') {
         assert.deepEqual(init.headers, {})
         return { ok: true, status: 200, json: async () => ({
@@ -139,6 +148,12 @@ const enabledServer = createLocalServer({
     assert.equal(init.headers['x-admin-token'], 'synthetic-service-token')
     const job = JSON.parse(init.body ?? '{}')
     assert.equal(job.provider, 'ollama')
+    if (queueNextChat) {
+      queueNextChat = false
+      return { ok: true, status: 201, json: async () => ({ success: true, data: { job: {
+        id: textPosts, provider: 'ollama', model: 'qwen3:4b', status: 'PENDING',
+      } } }) }
+    }
     return { ok: true, status: 201, json: async () => ({
       success: true, data: { job: { id: textPosts, provider: 'ollama',
         model: 'qwen3:4b', status: 'DONE', result: { text: 'Local fixture reply.' } } },
@@ -190,6 +205,25 @@ try {
   const art = await sendEnabled('/api/handle', fresh('Serendipity: generate art of a fox'))
   assert.equal((await art.json() as { requiresConfirmation: boolean }).requiresConfirmation, true)
   assert.equal(textPosts, 3, 'art remains a draft')
+  queueNextChat = true
+  const queuedPacket = fresh('Serendipity: why is the relay cranky')
+  const queued = await (await sendEnabled('/api/handle', queuedPacket)).json() as { textJob: { id: number; state: string } }
+  assert.deepEqual(queued.textJob, { id: 4, state: 'queued' })
+  const receiptUrl = enabledBase + '/api/replies/' + queuedPacket.requestId
+  assert.equal((await fetch(receiptUrl)).status, 401)
+  assert.equal((await fetch(receiptUrl, { headers: { ...headers, origin: 'https://kindrobots.org' } })).status, 403)
+  assert.equal((await fetch(enabledBase + '/api/replies/' + randomUUID(), { headers })).status, 404)
+  const followups = await Promise.all([fetch(receiptUrl, { headers }), fetch(receiptUrl, { headers })])
+  for (const response of followups) {
+    assert.equal(response.status, 200)
+    const reply = await response.json() as { spokenText: string; textJob: { state: string } }
+    assert.equal(reply.textJob.state, 'done')
+    assert.equal(reply.spokenText, 'Delayed fixture reply.')
+  }
+  assert.equal(resultReads, 2, 'coalesce reads and cache terminal receipt')
+  assert.equal(textPosts, 4, 'followup must not enqueue twice')
+  assert.equal((await fetch(receiptUrl, { headers })).status, 200)
+  assert.equal(resultReads, 2)
 } finally {
   enabledServer.closeAllConnections()
   await new Promise<void>(resolve => enabledServer.close(() => resolve()))

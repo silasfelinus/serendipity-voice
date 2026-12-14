@@ -15,6 +15,7 @@ export type VoiceResponse = {
   /** Structured front-end command, published to the relay bus when present. */
   command?: SerendipityCommand
   music?: MusicOffer
+  textJob?: { id: number; state: 'done' | 'queued' | 'unknown' | 'failed' }
 }
 
 export function makeVoiceResponse(input: {
