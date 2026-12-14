@@ -7,6 +7,7 @@ import { commandsSince, messagesSince, publishMessage, busSnapshot } from './rel
 import type { FetchLike } from './art-submit.js'
 import type { RuntimeConfig } from './runtime-config.js'
 import { ListenerLease, ListenerError } from './listener-lease.js'
+import { listPublicCharacters } from './character-catalog.js'
 
 const MAX_BODY = 16 * 1024
 const WINDOW_MS = 5 * 60_000
@@ -106,7 +107,7 @@ export function createLocalServer(options: Options) {
       const path = url.pathname
       const methods: Record<string, string> = {
         '/api/handle': 'POST', '/api/commands': 'GET', '/api/messages': 'GET, POST',
-        '/api/bus': 'GET', '/api/health': 'GET',
+        '/api/bus': 'GET', '/api/health': 'GET', '/api/characters': 'GET',
         '/api/listening': 'GET', '/api/listening/acquire': 'POST',
         '/api/listening/renew': 'POST', '/api/listening/release': 'POST',
         '/api/listening/command': 'POST',
@@ -123,6 +124,11 @@ export function createLocalServer(options: Options) {
         const auth = req.headers.authorization ?? ''
         if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
         if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: config.enableChat ? 'local-text' : 'draft-only' })
+        if (path === '/api/characters') {
+          if (!config.enableChat) throw new HttpError(503, 'Local chat is disabled')
+          try { return send(res, 200, { characters: await listPublicCharacters(config, options.fetchImpl) }) }
+          catch { throw new HttpError(502, 'Character catalog unavailable') }
+        }
         if (path === '/api/listening') return send(res, 200, { ...listener.status(), bootId })
         if (path === '/api/bus') return send(res, 200, { ...busSnapshot(), bootId })
         if (path === '/api/commands') return send(res, 200, { ...commandsSince(cursor(url)), bootId })
