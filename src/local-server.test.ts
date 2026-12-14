@@ -8,7 +8,7 @@ import { ConversationReservation } from './conversation-reservation.js'
 import { createLocalServer } from './local-server.js'
 import { loadRuntimeConfig } from './runtime-config.js'
 import { resetBus, busSnapshot } from './relay-bus.js'
-import { ListenerLease, LISTENER_TTL_MS } from './listener-lease.js'
+import { ListenerLease, LISTENER_TTL_MS, PLAYBACK_TTL_MS } from './listener-lease.js'
 
 const token = 'test-only-local-credential-32-characters'
 const config = loadRuntimeConfig({})
@@ -89,6 +89,30 @@ try {
   assert.equal((await leasePost('command', speech)).status, 409)
   assert.equal((await leasePost('acquire', other)).status, 200)
   assert.equal((await leasePost('release', held)).status, 409)
+  const playbackClient = { clientId: randomUUID() }
+  const playbackPost = (action: string, data: unknown, extra = {}) => fetch(base + '/api/playback/' + action, {
+    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(data),
+  })
+  assert.equal((await playbackPost('acquire', playbackClient, { authorization: 'Bearer wrong' })).status, 401)
+  assert.equal((await playbackPost('acquire', playbackClient, { origin: 'https://untrusted.example' })).status, 403)
+  const mic = await (await leasePost('acquire', other)).json() as { leaseId: string }
+  assert.equal((await playbackPost('acquire', playbackClient)).status, 409)
+  assert.equal((await leasePost('release', { ...other, leaseId: mic.leaseId })).status, 200)
+  const playing = await playbackPost('acquire', playbackClient)
+  assert.equal(playing.status, 200)
+  const playback = await playing.json() as { leaseId: string; remainingMs: number }
+  assert.equal(playback.remainingMs, PLAYBACK_TTL_MS)
+  assert.equal((await leasePost('acquire', browser)).status, 409)
+  assert.equal((await leasePost('acquire', windows)).status, 409)
+  assert.equal((await playbackPost('acquire', playbackClient)).status, 409)
+  assert.equal((await playbackPost('release', { clientId: randomUUID(), leaseId: playback.leaseId })).status, 409)
+  assert.equal((await playbackPost('release', { ...playbackClient, leaseId: playback.leaseId })).status, 200)
+  let playbackClock = 0
+  const playbackLease = new ListenerLease(() => playbackClock)
+  playbackLease.acquirePlayback(playbackClient)
+  assert.throws(() => playbackLease.acquire(windows))
+  playbackClock += PLAYBACK_TTL_MS
+  assert.ok(playbackLease.acquire(windows).leaseId)
   let clock = 0
   const lease = new ListenerLease(() => clock)
   const firstLease = lease.acquire(browser)

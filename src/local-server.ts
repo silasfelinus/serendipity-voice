@@ -142,6 +142,7 @@ export function createLocalServer(options: Options) {
         '/api/listening': 'GET', '/api/listening/acquire': 'POST',
         '/api/listening/renew': 'POST', '/api/listening/release': 'POST',
         '/api/listening/command': 'POST',
+        '/api/playback/acquire': 'POST', '/api/playback/release': 'POST',
       }
       const replyId = path.startsWith('/api/replies/') ? path.slice('/api/replies/'.length) : ''
       if (path.startsWith('/api/')) {
@@ -172,6 +173,8 @@ export function createLocalServer(options: Options) {
         if (path === '/api/commands') return send(res, 200, { ...commandsSince(cursor(url)), bootId })
         if (path === '/api/messages' && req.method === 'GET') return send(res, 200, { ...messagesSince(cursor(url)), bootId })
         const data = await body(req)
+        if (path === '/api/playback/acquire') return send(res, 200, listener.acquirePlayback(data))
+        if (path === '/api/playback/release') return send(res, 200, listener.releasePlayback(data))
         if (path === '/api/listening/acquire') return send(res, 200, { ...listener.acquire(data), bootId })
         if (path === '/api/listening/renew') return send(res, 200, { ...listener.renew(data), bootId })
         if (path === '/api/listening/release') return send(res, 200, { ...listener.release(data), bootId })
