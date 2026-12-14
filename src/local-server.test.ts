@@ -51,8 +51,8 @@ try {
   assert.equal(retry.status, 200)
   assert.deepEqual(await first.json(), await retry.json())
   assert.equal(busSnapshot().commands.length, 1)
-  const health = await (await fetch(base + '/api/health', { headers })).json() as { characterQuestionRouting: boolean }
-  assert.equal(health.characterQuestionRouting, true)
+  const routingHealth = await (await fetch(base + '/api/health', { headers })).json() as { characterQuestionRouting: boolean }
+  assert.equal(routingHealth.characterQuestionRouting, true)
   const question = await post({ ...packet, requestId: randomUUID(), text: 'Serendipity: ask ami turn butterflies on' })
   assert.equal(question.status, 200)
   assert.equal((await question.json() as { adapter: string }).adapter, 'character')
