@@ -45,3 +45,6 @@ jobs:
           if ($apps.Count -ne 1 -or $apps[0].name -ne 'kr-relay' -or $apps[0].pid -ne 123 -or $apps[0].pm2_env.pm_exec_path -ne 'C:\test\app.js') { throw 'Inventory projection failed' }
           $bad = '{"secret":"synthetic"}' | node scripts/pm2-inventory.cjs | Out-String
           if ($LASTEXITCODE -eq 0 -or $bad.Trim()) { throw 'Malformed inventory must fail silently' }
+          # The malformed fixture intentionally exits nonzero. PowerShell's
+          # Actions wrapper propagates LASTEXITCODE unless we finish explicitly.
+          exit 0
