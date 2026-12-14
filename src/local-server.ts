@@ -50,7 +50,7 @@ function cursor(url: URL): number {
 
 type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike }
 type Receipt = {
-  fingerprint: string; expires: number; result: Promise<unknown>; origin?: string
+  fingerprint: string; expires: number; result: Promise<unknown>; origin: string | undefined
   followup?: Promise<VoiceResponse>; nextRead?: number; terminal?: VoiceResponse
 }
 
