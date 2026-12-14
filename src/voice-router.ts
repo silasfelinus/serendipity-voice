@@ -333,7 +333,8 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
   }
 
   const blockedReason = getBlockedReason(normalizedText)
-  const matches = getDomainMatches(normalizedText)
+  const explicitCharacter = /^ask (?<character>[a-z0-9][a-z0-9_-]{0,99}) (?<intent>.+)$/i.exec(normalizedText)
+  const matches = explicitCharacter ? new Set<VoiceDomain>(['character']) : getDomainMatches(normalizedText)
 
   if (blockedReason) {
     const domain = matches.size === 1 ? [...matches][0] : 'unknown'
@@ -377,8 +378,8 @@ export function parseSerendipityVoiceRequest(rawText: string): SerendipityVoiceR
   }
 
   if (request.domain === 'character') {
-    const match = firstMatch(normalizedText, characterPatterns)
-    const characterSlug = slugify(match?.groups?.character)
+    const match = explicitCharacter ?? firstMatch(normalizedText, characterPatterns)
+    const characterSlug = explicitCharacter?.groups?.character?.toLowerCase() ?? slugify(match?.groups?.character)
     if (characterSlug) request.characterSlug = characterSlug
     request.userIntent = match?.groups?.intent?.trim() || normalizedText
     if (!request.characterSlug) return withConfirmation(request, 'Which character should answer?')

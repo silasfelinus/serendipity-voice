@@ -157,7 +157,7 @@ export function createLocalServer(options: Options) {
         const auth = req.headers.authorization ?? ''
         if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
         if (UUID.test(replyId)) return send(res, 200, await followReply(replyId, origin ?? 'http://' + host))
-        if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: config.enableChat ? 'local-text' : 'draft-only' })
+        if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, characterQuestionRouting: true, mode: config.enableChat ? 'local-text' : 'draft-only' })
         if (path === '/api/characters') {
           if (!config.enableChat) throw new HttpError(503, 'Local chat is disabled')
           try { return send(res, 200, { characters: await listPublicCharacters(config, options.fetchImpl) }) }
