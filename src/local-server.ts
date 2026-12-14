@@ -9,6 +9,7 @@ import type { RuntimeConfig } from './runtime-config.js'
 import { ListenerLease, ListenerError } from './listener-lease.js'
 import { listPublicCharacters } from './character-catalog.js'
 import { readQueuedChatReply } from './chat-submit.js'
+import { ConversationReservation, ConversationError, conversationRequestPath } from './conversation-reservation.js'
 import type { VoiceResponse } from './voice-response.js'
 
 const MAX_BODY = 16 * 1024
@@ -48,7 +49,7 @@ function cursor(url: URL): number {
   return n
 }
 
-type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike }
+type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike; conversationPath?: string }
 type Receipt = {
   fingerprint: string; expires: number; result: Promise<unknown>; origin: string | undefined
   followup?: Promise<VoiceResponse>; nextRead?: number; terminal?: VoiceResponse
@@ -59,6 +60,7 @@ export function createLocalServer(options: Options) {
   const digest = hash(options.token)
   const bootId = randomUUID()
   const listener = new ListenerLease()
+  const conversation = new ConversationReservation(options.conversationPath ?? conversationRequestPath(), options.config.textModel ?? 'qwen3:4b')
   const receipts = new Map<string, Receipt>()
   const allowed = new Set(options.origins ?? [])
   // Only explicitly enabled local TextJobs may generate a response. Art stays
@@ -136,6 +138,7 @@ export function createLocalServer(options: Options) {
       const methods: Record<string, string> = {
         '/api/handle': 'POST', '/api/commands': 'GET', '/api/messages': 'GET, POST',
         '/api/bus': 'GET', '/api/health': 'GET', '/api/characters': 'GET',
+        '/api/conversation': 'GET, POST',
         '/api/listening': 'GET', '/api/listening/acquire': 'POST',
         '/api/listening/renew': 'POST', '/api/listening/release': 'POST',
         '/api/listening/command': 'POST',
@@ -158,6 +161,11 @@ export function createLocalServer(options: Options) {
           if (!config.enableChat) throw new HttpError(503, 'Local chat is disabled')
           try { return send(res, 200, { characters: await listPublicCharacters(config, options.fetchImpl) }) }
           catch { throw new HttpError(502, 'Character catalog unavailable') }
+        }
+        if (path === '/api/conversation') {
+          if (!config.enableChat) throw new HttpError(503, 'Local chat is disabled')
+          if (req.method === 'GET') return send(res, 200, conversation.status())
+          return send(res, 200, conversation.update(await body(req), origin ?? 'http://' + host))
         }
         if (path === '/api/listening') return send(res, 200, { ...listener.status(), bootId })
         if (path === '/api/bus') return send(res, 200, { ...busSnapshot(), bootId })
@@ -194,9 +202,9 @@ export function createLocalServer(options: Options) {
       res.end(file)
     })().catch((error: unknown) => {
       if (res.headersSent || res.destroyed) return
-      const status = error instanceof HttpError || error instanceof ListenerError ? error.status : 500
+      const status = error instanceof HttpError || error instanceof ListenerError || error instanceof ConversationError ? error.status : 500
       if (status === 413) res.setHeader('connection', 'close')
-      send(res, status, { error: error instanceof HttpError || error instanceof ListenerError ? error.message : 'Request failed' })
+      send(res, status, { error: error instanceof HttpError || error instanceof ListenerError || error instanceof ConversationError ? error.message : 'Request failed' })
     })
   })
 }

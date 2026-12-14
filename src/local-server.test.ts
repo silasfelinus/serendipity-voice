@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { request } from 'node:http'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ConversationReservation } from './conversation-reservation.js'
 import { createLocalServer } from './local-server.js'
 import { loadRuntimeConfig } from './runtime-config.js'
 import { resetBus, busSnapshot } from './relay-bus.js'
@@ -20,6 +24,8 @@ try {
   resetBus()
   assert.equal((await fetch(base + '/api/bus')).status, 401)
   assert.equal((await fetch(base + '/api/characters')).status, 401)
+  assert.equal((await fetch(base + '/api/conversation')).status, 401)
+  assert.equal((await fetch(base + '/api/conversation', { headers })).status, 503)
   assert.equal((await fetch(base + '/api/characters', { headers })).status, 503)
   assert.equal((await post(packet, { authorization: 'Bearer incorrect' })).status, 401)
   assert.equal((await post(packet, { origin: 'https://untrusted.example' })).status, 403)
@@ -113,8 +119,10 @@ const enabledConfig = loadRuntimeConfig({
   SERENDIPITY_KR_SERVICE_TOKEN: 'synthetic-service-token',
   SERENDIPITY_KIND_ROBOTS_BASE_URL: 'https://kr.test',
 })
+const reservationDir = mkdtempSync(join(tmpdir(), 'serendipity-conversation-'))
+const reservationPath = join(reservationDir, 'request.json')
 const enabledServer = createLocalServer({
-  token, config: enabledConfig,
+  token, config: enabledConfig, conversationPath: reservationPath,
   fetchImpl: async (url, init) => {
     if (init.method === 'GET') {
       if (new URL(url).pathname.startsWith('/api/text-jobs/')) {
@@ -172,6 +180,30 @@ const fresh = (text: string) => ({ text, requestId: randomUUID(), createdAt: Dat
 try {
   const health = await fetch(enabledBase + '/api/health', { headers })
   assert.equal((await health.json() as { mode: string }).mode, 'local-text')
+  const reservationUrl = enabledBase + '/api/conversation'
+  const clientId = randomUUID()
+  const reserve = (action: string, id = clientId) => sendEnabled('/api/conversation', { action, clientId: id })
+  assert.equal((await fetch(reservationUrl)).status, 401)
+  assert.equal((await sendEnabled('/api/conversation', { action: 'acquire', clientId }, false)).status, 401)
+  assert.equal((await reserve('renew')).status, 409)
+  assert.equal((await reserve('acquire')).status, 200)
+  assert.equal((await reserve('acquire', randomUUID())).status, 409)
+  assert.equal((await reserve('renew')).status, 200)
+  const requestFile = JSON.parse(readFileSync(reservationPath, 'utf8'))
+  assert.deepEqual(Object.keys(requestFile).sort(), ['expiresAtMs', 'model', 'version'])
+  assert.equal(requestFile.model, 'qwen3:4b')
+  assert.ok(requestFile.expiresAtMs > Date.now())
+  assert.equal((await reserve('release', randomUUID())).status, 409)
+  assert.equal((await reserve('release')).status, 200)
+  assert.equal(JSON.parse(readFileSync(reservationPath, 'utf8')).expiresAtMs, 0)
+  let clock = 1000
+  const lease = new ConversationReservation(reservationPath, 'qwen3:4b', () => clock)
+  lease.update({ action: 'acquire', clientId }, 'local')
+  clock += 30_001
+  assert.equal(lease.status().requested, false)
+  assert.throws(() => lease.update({ action: 'renew', clientId }, 'local'))
+  lease.update({ action: 'acquire', clientId: randomUUID() }, 'local')
+  assert.equal(lease.status().requested, true)
   assert.equal((await fetch(enabledBase + '/api/characters')).status, 401)
   const catalog = await fetch(enabledBase + '/api/characters', { headers })
   assert.equal(catalog.status, 200)
@@ -225,6 +257,7 @@ try {
   assert.equal((await fetch(receiptUrl, { headers })).status, 200)
   assert.equal(resultReads, 2)
 } finally {
+  rmSync(reservationDir, { recursive: true, force: true })
   enabledServer.closeAllConnections()
   await new Promise<void>(resolve => enabledServer.close(() => resolve()))
   resetBus()
