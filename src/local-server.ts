@@ -8,6 +8,8 @@ import type { FetchLike } from './art-submit.js'
 import type { RuntimeConfig } from './runtime-config.js'
 import { ListenerLease, ListenerError } from './listener-lease.js'
 import { listPublicCharacters } from './character-catalog.js'
+import { readQueuedChatReply } from './chat-submit.js'
+import type { VoiceResponse } from './voice-response.js'
 
 const MAX_BODY = 16 * 1024
 const WINDOW_MS = 5 * 60_000
@@ -47,7 +49,10 @@ function cursor(url: URL): number {
 }
 
 type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike }
-type Receipt = { fingerprint: string; expires: number; result: Promise<unknown> }
+type Receipt = {
+  fingerprint: string; expires: number; result: Promise<unknown>; origin?: string
+  followup?: Promise<VoiceResponse>; nextRead?: number; terminal?: VoiceResponse
+}
 
 export function createLocalServer(options: Options) {
   const enabled = options.token.length >= 32 && options.token !== options.config.krServiceToken
@@ -61,7 +66,7 @@ export function createLocalServer(options: Options) {
   const config = { ...options.config, enableArt: false,
     enableChat: options.config.enableChat && Boolean(options.config.krServiceToken) }
 
-  async function once(data: Record<string, unknown>, fingerprint: string, run: () => Promise<unknown>) {
+  async function once(data: Record<string, unknown>, fingerprint: string, run: () => Promise<unknown>, origin?: string) {
     const id = data.requestId
     const created = data.createdAt
     const now = Date.now()
@@ -73,13 +78,36 @@ export function createLocalServer(options: Options) {
     for (const [k, value] of receipts) if (value.expires <= now) receipts.delete(k)
     const prior = receipts.get(key)
     if (prior) {
-      if (prior.fingerprint !== fingerprint) throw new HttpError(409, 'Request ID already used')
+      if (prior.fingerprint !== fingerprint || prior.origin !== origin) throw new HttpError(409, 'Request ID already used')
       return prior.result
     }
     if (receipts.size >= 512) throw new HttpError(429, 'Request capacity reached')
     const result = Promise.resolve().then(run)
-    receipts.set(key, { fingerprint, expires: created + WINDOW_MS, result })
+    receipts.set(key, { fingerprint, expires: created + WINDOW_MS, result, origin })
     return result
+  }
+
+  async function followReply(id: string, origin: string): Promise<VoiceResponse> {
+    const receipt = receipts.get(id.toLowerCase())
+    if (!receipt || receipt.expires <= Date.now() || receipt.origin !== origin)
+      throw new HttpError(404, 'Reply receipt expired or not found')
+    const initial = await receipt.result as VoiceResponse
+    if (!initial.textJob || initial.textJob.state !== 'queued')
+      throw new HttpError(404, 'No queued reply for this request')
+    if (receipt.terminal) return receipt.terminal
+    if (receipt.followup && Date.now() < (receipt.nextRead ?? 0)) return receipt.followup
+    // Coalesce concurrent polls and enforce a one-second per-receipt interval.
+    receipt.nextRead = Number.POSITIVE_INFINITY
+    receipt.followup = (async () => {
+      const reply = await readQueuedChatReply(config, initial.textJob!.id, options.fetchImpl)
+      const updated: VoiceResponse = {
+        ...initial, spokenText: reply.message, transcriptText: reply.message,
+        textJob: { id: initial.textJob!.id, state: reply.state ?? 'failed' },
+      }
+      if (updated.textJob?.state !== 'queued') receipt.terminal = updated
+      return updated
+    })().finally(() => { receipt.nextRead = Date.now() + 1000 })
+    return receipt.followup
   }
 
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => {
@@ -112,8 +140,9 @@ export function createLocalServer(options: Options) {
         '/api/listening/renew': 'POST', '/api/listening/release': 'POST',
         '/api/listening/command': 'POST',
       }
+      const replyId = path.startsWith('/api/replies/') ? path.slice('/api/replies/'.length) : ''
       if (path.startsWith('/api/')) {
-        const method = Object.hasOwn(methods, path) ? methods[path] : undefined
+        const method = UUID.test(replyId) ? 'GET' : Object.hasOwn(methods, path) ? methods[path] : undefined
         if (!method) throw new HttpError(404, 'Not found')
         if (req.method === 'OPTIONS' && origin) { res.writeHead(204); res.end(); return }
         if (!method.split(', ').includes(req.method ?? '')) {
@@ -123,6 +152,7 @@ export function createLocalServer(options: Options) {
         if (!enabled) throw new HttpError(503, 'Local authentication is not configured')
         const auth = req.headers.authorization ?? ''
         if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
+        if (UUID.test(replyId)) return send(res, 200, await followReply(replyId, origin ?? 'http://' + host))
         if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, mode: config.enableChat ? 'local-text' : 'draft-only' })
         if (path === '/api/characters') {
           if (!config.enableChat) throw new HttpError(503, 'Local chat is disabled')
@@ -148,7 +178,7 @@ export function createLocalServer(options: Options) {
           return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt, data.leaseId]), () => {
             if (path === '/api/listening/command') listener.assertOwner({ clientId: data.clientId, source: data.source, leaseId: data.leaseId })
             return runVoiceRequest(normalized, new Date(), config, options.fetchImpl)
-          }))
+          }, origin ?? 'http://' + host))
         }
         return send(res, 200, await once(data, JSON.stringify([path, text, data.createdAt]), async () => publishMessage('view', text)))
       }

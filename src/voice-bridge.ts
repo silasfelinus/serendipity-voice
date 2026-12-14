@@ -56,6 +56,7 @@ export async function runVoiceRequest(
       }
       publishMessage('system', `Local text status: ${outcome.state ?? 'failed'}`, now)
     }
+    if (outcome.jobId && outcome.state) result.textJob = { id: outcome.jobId, state: outcome.state }
   }
 
   if (
