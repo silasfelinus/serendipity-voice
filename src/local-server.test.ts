@@ -95,9 +95,9 @@ try {
   })
   assert.equal((await playbackPost('acquire', playbackClient, { authorization: 'Bearer wrong' })).status, 401)
   assert.equal((await playbackPost('acquire', playbackClient, { origin: 'https://untrusted.example' })).status, 403)
-  const mic = await (await leasePost('acquire', browser)).json() as { leaseId: string }
+  const mic = await (await leasePost('acquire', other)).json() as { leaseId: string }
   assert.equal((await playbackPost('acquire', playbackClient)).status, 409)
-  assert.equal((await leasePost('release', { ...browser, leaseId: mic.leaseId })).status, 200)
+  assert.equal((await leasePost('release', { ...other, leaseId: mic.leaseId })).status, 200)
   const playing = await playbackPost('acquire', playbackClient)
   assert.equal(playing.status, 200)
   const playback = await playing.json() as { leaseId: string; remainingMs: number }
