@@ -204,4 +204,17 @@ check('Serendipity: change DNS', {
   blockedReason: 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.',
 })
 
-console.log('voice-router: 27 checks passed')
+for (const question of ['turn butterflies on', 'tell me a dream story', 'what is next for the project', 'play the fireflies theme']) {
+  const result = check('Serendipity: ask ami ' + question, {
+    domain: 'character', characterSlug: 'ami', userIntent: question, requiresConfirmation: false,
+  })
+  assert.equal(result.controlTarget, undefined)
+}
+check('Serendipity: ask sample_bot what is your name', {
+  domain: 'character', characterSlug: 'sample_bot', requiresConfirmation: false,
+})
+check('Serendipity: ask ami deploy the relay', {
+  domain: 'character', requiresConfirmation: true,
+  blockedReason: 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.',
+})
+console.log('voice-router: explicit character routing and command checks passed')
