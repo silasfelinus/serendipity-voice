@@ -4,7 +4,7 @@ async function main() {
     let input = ''
     process.stdin.setEncoding('utf8')
     for await (const chunk of process.stdin) input += chunk
-    const rows = JSON.parse(input)
+    const rows = JSON.parse(input.replace(/^\uFEFF/, ''))
     if (!Array.isArray(rows)) throw new Error()
     const safe = rows.map((row) => {
       const env = row?.pm2_env
