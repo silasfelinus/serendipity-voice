@@ -14,6 +14,69 @@ const copyJson = document.querySelector('#copyJson')
 const copySpoken = document.querySelector('#copySpoken')
 const tabs = document.querySelectorAll('[data-tab]')
 const samples = document.querySelectorAll('[data-example]')
+const character = document.querySelector('#character')
+const characterChat = document.querySelector('#characterChat')
+const voice = document.querySelector('#voice')
+const preset = document.querySelector('#preset')
+const voiceStatus = document.querySelector('#voiceStatus')
+const synth = window.speechSynthesis
+const presets = {
+  natural: { rate: 1, pitch: 1 },
+  gentle: { rate: 0.85, pitch: 0.95 },
+  bright: { rate: 1.1, pitch: 1.15 },
+  storyteller: { rate: 0.9, pitch: 0.85 },
+}
+function rememberVoice() {
+  try { localStorage.setItem('serendipity-voice-preference', JSON.stringify({ voice: voice.value, preset: preset.value })) } catch {}
+}
+let savedVoice = {}
+try { savedVoice = JSON.parse(localStorage.getItem('serendipity-voice-preference') || '{}') || {} } catch {}
+if (Object.hasOwn(presets, savedVoice.preset)) preset.value = savedVoice.preset
+function refreshVoices() {
+  const previous = voice.value || savedVoice.voice
+  voice.replaceChildren(new Option('Choose a local voice', ''))
+  for (const item of synth?.getVoices().filter(v => v.localService === true) ?? []) {
+    voice.add(new Option(item.name + ' (' + item.lang + ')', item.voiceURI))
+  }
+  if ([...voice.options].some(option => option.value === previous)) voice.value = previous
+  if (voice.options.length === 1) voiceStatus.textContent = 'No confirmed local browser voices available. Use the Windows app.'
+}
+refreshVoices()
+synth?.addEventListener('voiceschanged', refreshVoices)
+voice.addEventListener('change', rememberVoice)
+preset.addEventListener('change', rememberVoice)
+async function playLocal(text) {
+  const selected = synth?.getVoices().find(v => v.localService === true && v.voiceURI === voice.value)
+  if (!selected || !text) { voiceStatus.textContent = 'Choose an available local voice and a reply first.'; return }
+  try {
+    const response = await fetch('/api/listening', { headers: { authorization: 'Bearer ' + token.value } })
+    if (!response.ok) throw Error('Connect with your local credential first.')
+    const listener = await response.json()
+    if (listener.source && listener.source !== 'idle') throw Error('Pause native or browser listening before playing audio.')
+    const utter = new SpeechSynthesisUtterance(text)
+    utter.voice = selected
+    utter.lang = selected.lang
+    Object.assign(utter, presets[preset.value] || presets.natural)
+    utter.onend = () => { voiceStatus.textContent = 'Playback complete.' }
+    utter.onerror = () => { voiceStatus.textContent = 'Local voice playback failed.' }
+    synth.cancel()
+    synth.speak(utter)
+    voiceStatus.textContent = 'Playing local voice.'
+  } catch (error) { voiceStatus.textContent = error instanceof Error ? error.message : 'Playback unavailable.' }
+}
+document.querySelector('#previewVoice').addEventListener('click', () => playLocal('Hello, I am your Serendipity voice.'))
+document.querySelector('#readReply').addEventListener('click', () => playLocal(latestResult?.spokenText))
+document.querySelector('#stopVoice').addEventListener('click', () => { synth?.cancel(); voiceStatus.textContent = 'Playback stopped.' })
+document.querySelector('#loadCharacters').addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/characters', { headers: { authorization: 'Bearer ' + token.value } })
+    if (!response.ok) throw Error('Could not load the public character catalog. Check the local credential and connection.')
+    const result = await response.json()
+    character.replaceChildren(new Option('Default assistant / commands', ''))
+    for (const item of result.characters) character.add(new Option(item.name, item.slug))
+    setStatus(result.characters.length + ' public characters available.')
+  } catch (error) { setStatus(error instanceof Error ? error.message : 'Catalog unavailable.') }
+})
 
 let latestResult = null
 const history = []
@@ -154,16 +217,22 @@ async function handle() {
   setBusy(true)
 
   try {
+    let text = utterance.value.trim()
+    if (!text) throw Error('Enter a message first.')
+    if (characterChat.checked) {
+      if (!character.value) throw Error('Select a character first.')
+      text = 'Serendipity: ask ' + character.value + ' ' + text.replace(/^serendipity\\s*:\\s*/i, '')
+    } else if (!/^serendipity\\s*:/i.test(text)) text = 'Serendipity: ' + text
     const response = await fetch('/api/handle', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token.value },
-      body: JSON.stringify({ text: utterance.value, requestId: crypto.randomUUID(), createdAt: Date.now() }),
+      body: JSON.stringify({ text, requestId: crypto.randomUUID(), createdAt: Date.now() }),
     })
 
     const result = await response.json()
     if (!response.ok) throw new Error(result.error || 'Request failed')
     renderResult(result)
-    setStatus('Handled by the local draft-only runtime.')
+    setStatus('Runtime replied. Queued generation may still be pending.')
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Request failed.')
   } finally {
@@ -182,6 +251,7 @@ for (const tab of tabs) {
 for (const button of samples) {
   button.addEventListener('click', () => {
     utterance.value = button.dataset.example
+    characterChat.checked = false
     handle()
   })
 }

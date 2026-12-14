@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Serendipity Voice Cockpit</title>
+    <title>Serendipity</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -11,9 +11,9 @@
       <section class="hero" aria-labelledby="page-title">
         <div class="hero-main">
           <span class="eyebrow">✦ local-only voice runtime</span>
-          <h1 id="page-title">Serendipity Voice</h1>
+          <h1 id="page-title">Serendipity</h1>
           <p class="hero-copy">
-            A polished cockpit for the Windows-first runtime. Type a Serendipity request, route it through the same local dispatcher as the CLI, and inspect the spoken answer, transcript, adapter, safety posture, and raw payload.
+            Your local character companion. Choose a character, talk or send a command.
           </p>
         </div>
 
@@ -21,7 +21,7 @@
           <div class="status-tile">
             <span class="status-label">Mode</span>
             <span class="status-value" id="statusMode">Local</span>
-            <p class="status-note">No live external adapters.</p>
+            <p class="status-note">Authenticated local runtime.</p>
           </div>
           <div class="status-tile">
             <span class="status-label">Domain</span>
@@ -41,7 +41,7 @@
           <div class="panel-header">
             <div>
               <h2 class="panel-title">Voice request</h2>
-              <p class="hint">Press Ctrl/⌘ + Enter to route. Examples auto-run.</p>
+              <p class="hint">Ctrl / ⌘ + Enter to send.</p>
             </div>
             <button class="btn ghost" id="copySpoken">Copy spoken</button>
           </div>
@@ -49,7 +49,12 @@
           <div class="input-wrap">
             <label for="localToken">Local client credential (not saved)</label>
             <input id="localToken" type="password" autocomplete="off" />
-            <textarea id="utterance" spellcheck="true">Serendipity: ask AMI why my relay is cranky</textarea>
+            <div class="picker-row">
+              <label>Character <select id="character"><option value="">Default assistant / commands</option></select></label>
+              <button class="btn ghost" id="loadCharacters" type="button">Load characters</button>
+            </div>
+            <textarea id="utterance" spellcheck="true" placeholder="Type a message or command"></textarea>
+            <label class="picker-row"><input type="checkbox" id="characterChat" /> Talk to selected character instead of routing a command</label>
           </div>
 
           <div class="actions">
@@ -57,7 +62,12 @@
             <button class="btn ghost" id="copyJson">Copy JSON</button>
           </div>
 
-          <div class="samples" aria-label="Example requests">
+          <details class="voice-settings" open><summary>Voice &amp; presets</summary>
+            <div class="picker-row"><label>Local voice <select id="voice"><option value="">Choose a local voice</option></select></label><label>Preset <select id="preset"><option value="natural">Natural</option><option value="gentle">Gentle</option><option value="bright">Bright</option><option value="storyteller">Storyteller</option></select></label></div>
+            <div class="picker-row"><button class="btn ghost" id="previewVoice" type="button">Preview voice</button><button class="btn ghost" id="readReply" type="button">Read reply</button><button class="btn ghost" id="stopVoice" type="button">Stop</button></div>
+            <p class="hint" id="voiceStatus">Local device voices only. Pause microphone listening before playback.</p>
+          </details>
+          <details class="examples"><summary>Example commands</summary><div class="samples" aria-label="Example requests">
             <button class="sample" data-example="Serendipity: ask AMI why my relay is cranky">
               <strong>AMI check</strong>
               <span>Character adapter stub</span>
@@ -88,7 +98,8 @@
             </button>
           </div>
 
-          <p class="status-note" id="statusText">Ready for local routing.</p>
+          </details>
+          <p class="status-note" id="statusText">Ready. Enter your local credential to connect.</p>
         </div>
 
         <div class="result-grid">
@@ -127,7 +138,7 @@
         </div>
       </section>
 
-      <p class="footer-note">Serendipity cockpit is local-first: no image generation, file playback, deployment, publishing, or roadmap edits from this UI.</p>
+      <p class="footer-note">Private local cockpit · Diagnostics and history remain in their own panels.</p>
     </main>
 
     <script type="module" src="/app.js"></script>

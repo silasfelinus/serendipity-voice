@@ -19,6 +19,8 @@ const post = (data: unknown, extra = {}) => fetch(base + '/api/handle', { method
 try {
   resetBus()
   assert.equal((await fetch(base + '/api/bus')).status, 401)
+  assert.equal((await fetch(base + '/api/characters')).status, 401)
+  assert.equal((await fetch(base + '/api/characters', { headers })).status, 503)
   assert.equal((await post(packet, { authorization: 'Bearer incorrect' })).status, 401)
   assert.equal((await post(packet, { origin: 'https://untrusted.example' })).status, 403)
   // Fetch/Undici can overwrite Host; use Node HTTP so the actual wire header is tested.
@@ -113,6 +115,16 @@ const enabledServer = createLocalServer({
   token, config: enabledConfig,
   fetchImpl: async (url, init) => {
     if (init.method === 'GET') {
+      if (new URL(url).pathname === '/api/bots') {
+        assert.deepEqual(init.headers, {})
+        return { ok: true, status: 200, json: async () => ({
+          success: true, data: [
+            { slug: 'ami', name: 'AMI', isPublic: true, isMature: false, prompt: 'not returned' },
+            { slug: 'private', name: 'Private', isPublic: false, isMature: false },
+            { slug: 'mature', name: 'Mature', isPublic: true, isMature: true },
+          ],
+        }) }
+      }
       upstreamReads++
       assert.equal(new URL(url).pathname, '/api/dreams')
       assert.equal(init.headers['x-admin-token'], undefined)
@@ -145,6 +157,10 @@ const fresh = (text: string) => ({ text, requestId: randomUUID(), createdAt: Dat
 try {
   const health = await fetch(enabledBase + '/api/health', { headers })
   assert.equal((await health.json() as { mode: string }).mode, 'local-text')
+  assert.equal((await fetch(enabledBase + '/api/characters')).status, 401)
+  const catalog = await fetch(enabledBase + '/api/characters', { headers })
+  assert.equal(catalog.status, 200)
+  assert.deepEqual(await catalog.json(), { characters: [{ slug: 'ami', name: 'AMI' }] })
   const chat = fresh('Serendipity: why is the relay cranky')
   assert.equal((await sendEnabled('/api/handle', chat, false)).status, 401)
   assert.equal(textPosts, 0)
