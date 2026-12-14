@@ -45,28 +45,88 @@ refreshVoices()
 synth?.addEventListener('voiceschanged', refreshVoices)
 voice.addEventListener('change', rememberVoice)
 preset.addEventListener('change', rememberVoice)
-async function playLocal(text) {
+const autoSpeak = document.querySelector('#autoSpeak')
+const playbackClientId = crypto.randomUUID()
+let playbackGeneration = 0
+let activePlayback = null
+let playbackPending = false
+let lastSpokenTurn = -1
+try { autoSpeak.checked = localStorage.getItem('serendipity-auto-speak') === 'true' } catch {}
+autoSpeak.addEventListener('change', () => {
+  try { localStorage.setItem('serendipity-auto-speak', String(autoSpeak.checked)) } catch {}
+  if (!autoSpeak.checked) stopPlayback()
+})
+async function releasePlayback(lease) {
+  try {
+    await fetch('/api/playback/release', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + lease.credential },
+      body: JSON.stringify({ clientId: playbackClientId, leaseId: lease.id }),
+      signal: AbortSignal.timeout(3000), keepalive: true,
+    })
+  } catch { /* The bounded server lease expires independently. */ }
+}
+function stopPlayback(message = 'Playback stopped.') {
+  playbackGeneration++
+  const lease = activePlayback
+  activePlayback = null
+  if (lease) clearTimeout(lease.timer)
+  synth?.cancel()
+  if (lease) void releasePlayback(lease)
+  voiceStatus.textContent = message
+}
+async function playLocal(text, turn = activeReply, credential = token.value, automatic = false) {
   const selected = synth?.getVoices().find(v => v.localService === true && v.voiceURI === voice.value)
   if (!selected || !text) { voiceStatus.textContent = 'Choose an available local voice and a reply first.'; return }
+  if (document.hidden || playbackPending || activePlayback) return
+  const generation = ++playbackGeneration
+  playbackPending = true
+  let lease = null
+  const started = performance.now()
   try {
-    const response = await fetch('/api/listening', { headers: { authorization: 'Bearer ' + token.value } })
-    if (!response.ok) throw Error('Connect with your local credential first.')
-    const listener = await response.json()
-    if (listener.source && listener.source !== 'idle') throw Error('Pause native or browser listening before playing audio.')
+    const response = await fetch('/api/playback/acquire', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential },
+      body: JSON.stringify({ clientId: playbackClientId }), signal: AbortSignal.timeout(3000),
+    })
+    if (!response.ok) throw Error(response.status === 409 ? 'Microphone or playback busy. Reply is ready to read.' : 'Connect with your local credential first.')
+    const grant = await response.json()
+    lease = { id: grant.leaseId, credential, timer: null }
+    if (generation !== playbackGeneration || turn !== activeReply || token.value !== credential || document.hidden || (automatic && !autoSpeak.checked)) {
+      await releasePlayback(lease)
+      return
+    }
+    const remaining = Math.min(45_000, grant.remainingMs - (performance.now() - started) - 5000)
+    if (!Number.isFinite(remaining) || remaining <= 0) throw Error('Playback reservation expired.')
     const utter = new SpeechSynthesisUtterance(text)
     utter.voice = selected
     utter.lang = selected.lang
     Object.assign(utter, presets[preset.value] || presets.natural)
-    utter.onend = () => { voiceStatus.textContent = 'Playback complete.' }
-    utter.onerror = () => { voiceStatus.textContent = 'Local voice playback failed.' }
-    synth.cancel()
+    const finish = message => {
+      if (activePlayback === lease) stopPlayback(message)
+    }
+    activePlayback = lease
+    lease.timer = setTimeout(() => finish('Playback time limit reached. Read the remaining reply on screen.'), remaining)
+    utter.onend = () => finish('Playback complete.')
+    utter.onerror = () => finish('Local voice playback failed. Reply remains on screen.')
     synth.speak(utter)
-    voiceStatus.textContent = 'Playing local voice.'
-  } catch (error) { voiceStatus.textContent = error instanceof Error ? error.message : 'Playback unavailable.' }
+    voiceStatus.textContent = 'Speaking local reply.'
+  } catch (error) {
+    if (lease && activePlayback === lease) stopPlayback()
+    else if (lease) await releasePlayback(lease)
+    if (generation === playbackGeneration) voiceStatus.textContent = error instanceof Error ? error.message : 'Playback unavailable.'
+  } finally { playbackPending = false }
+}
+function speakCompleted(result, turn, credential) {
+  if (!autoSpeak.checked || result.textJob?.state !== 'done' || result.requiresConfirmation ||
+      result.blockedReason || turn !== activeReply || turn === lastSpokenTurn) return
+  lastSpokenTurn = turn
+  void playLocal(result.spokenText, turn, credential, true)
 }
 document.querySelector('#previewVoice').addEventListener('click', () => playLocal('Hello, I am your Serendipity voice.'))
 document.querySelector('#readReply').addEventListener('click', () => playLocal(latestResult?.spokenText))
-document.querySelector('#stopVoice').addEventListener('click', () => { synth?.cancel(); voiceStatus.textContent = 'Playback stopped.' })
+document.querySelector('#stopVoice').addEventListener('click', () => stopPlayback())
+token.addEventListener('input', () => stopPlayback('Credential changed; playback stopped.'))
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlayback() })
+window.addEventListener('pagehide', () => stopPlayback())
 document.querySelector('#loadCharacters').addEventListener('click', async () => {
   try {
     const response = await fetch('/api/characters', { headers: { authorization: 'Bearer ' + token.value } })
@@ -166,6 +226,7 @@ function renderHistory() {
     button.addEventListener('click', () => {
       utterance.value = item.text
       activeReply++
+      stopPlayback()
       renderResult(item.result, false)
       setStatus('Restored a previous local result.')
     })
@@ -238,7 +299,8 @@ async function followReply(requestId, generation, initial, credential) {
       renderResult(result, false)
       renderHistory()
       if (result.textJob?.state !== 'queued') {
-        setStatus(result.textJob?.state === 'done' ? 'Reply received. Read reply to play your selected local voice.' : 'Text job did not complete.')
+        setStatus(result.textJob?.state === 'done' ? 'Reply received.' : 'Text job did not complete.')
+        speakCompleted(result, generation, credential)
         return
       }
       setStatus('Waiting for the local text worker…')
@@ -251,6 +313,7 @@ async function followReply(requestId, generation, initial, credential) {
 async function handle() {
   if (run.disabled) return
   const generation = ++activeReply
+  stopPlayback()
   const credential = token.value
   const requestId = crypto.randomUUID()
   setBusy(true)
@@ -260,8 +323,8 @@ async function handle() {
     if (!text) throw Error('Enter a message first.')
     if (characterChat.checked) {
       if (!character.value) throw Error('Select a character first.')
-      text = 'Serendipity: ask ' + character.value + ' ' + text.replace(/^serendipity\\s*:\\s*/i, '')
-    } else if (!/^serendipity\\s*:/i.test(text)) text = 'Serendipity: ' + text
+      text = 'Serendipity: ask ' + character.value + ' ' + text.replace(/^serendipity\s*:\s*/i, '')
+    } else if (!/^serendipity\s*:/i.test(text)) text = 'Serendipity: ' + text
     const response = await fetch('/api/handle', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential },
@@ -275,7 +338,10 @@ async function handle() {
     if (result.textJob?.state === 'queued') {
       setStatus('Waiting for the local text worker…')
       void followReply(requestId, generation, result, credential)
-    } else setStatus('Runtime replied.')
+    } else {
+      setStatus('Runtime replied.')
+      speakCompleted(result, generation, credential)
+    }
   } catch (error) {
     setStatus(error instanceof Error ? error.message : 'Request failed.')
   } finally {
