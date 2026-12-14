@@ -43,7 +43,7 @@ export class ConversationReservation {
   update(data: Record<string, unknown>, origin: string) {
     const { clientId, action } = data
     if (typeof clientId !== 'string' || !UUID.test(clientId) ||
-        !['acquire', 'renew', 'release'].includes(String(action)) ||
+        typeof action !== 'string' || !['acquire', 'renew', 'release'].includes(action) ||
         Object.keys(data).some(key => key !== 'clientId' && key !== 'action'))
       throw new ConversationError(400, 'Invalid conversation reservation request')
     this.status()
