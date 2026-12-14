@@ -323,3 +323,82 @@ utterance.addEventListener('keydown', (event) => {
 })
 
 renderHistory()
+
+
+// Explicit activation every page session. Persist the preference only;
+// never silently reserve a GPU on startup or store a local credential.
+const dedicatedButton = document.querySelector('#dedicatedMode')
+const dedicatedStatus = document.querySelector('#dedicatedStatus')
+const conversationClient = crypto.randomUUID()
+let conversationCredential = ''
+let conversationTimer
+let conversationActive = false
+let conversationBusy = false
+try {
+  if (localStorage.getItem('serendipity-dedicated-preference') === 'true')
+    dedicatedStatus.textContent = 'Dedicated preferred. Enable to request a new window.'
+} catch {}
+async function conversationAction(action, credential) {
+  const response = await fetch('/api/conversation', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + credential },
+    body: JSON.stringify({ action, clientId: conversationClient }),
+    signal: AbortSignal.timeout(4000),
+  })
+  if (!response.ok) throw Error('Conversation request unavailable or owned by another session.')
+  return response.json()
+}
+function showConversation(active, message) {
+  conversationActive = active
+  dedicatedButton.setAttribute('aria-pressed', String(active))
+  dedicatedButton.textContent = active ? 'Return to shared GPU' : 'Enable dedicated conversation'
+  dedicatedStatus.textContent = message
+}
+function scheduleConversationRenewal() {
+  clearTimeout(conversationTimer)
+  conversationTimer = setTimeout(async () => {
+    if (!conversationActive) return
+    if (document.hidden || token.value !== conversationCredential) {
+      showConversation(false, 'Reservation renewal stopped; scheduler will release after expiry.')
+      return
+    }
+    conversationBusy = true
+    dedicatedButton.disabled = true
+    try {
+      const result = await conversationAction('renew', conversationCredential)
+      if (!result.requested) throw Error('Reservation expired')
+      showConversation(true, 'Dedicated requested: awaiting safe GPU handoff or warm batch.')
+      scheduleConversationRenewal()
+    } catch {
+      showConversation(false, 'Reservation renewal failed; returning to shared mode after expiry.')
+    } finally {
+      conversationBusy = false
+      dedicatedButton.disabled = false
+    }
+  }, 10_000)
+}
+dedicatedButton.addEventListener('click', async () => {
+  if (conversationBusy) return
+  clearTimeout(conversationTimer)
+  conversationBusy = true
+  dedicatedButton.disabled = true
+  const enable = !conversationActive
+  try {
+    if (enable) {
+      conversationCredential = token.value
+      const result = await conversationAction('acquire', conversationCredential)
+      if (!result.requested) throw Error('Reservation unavailable')
+      showConversation(true, 'Dedicated requested: awaiting safe GPU handoff or warm batch.')
+      scheduleConversationRenewal()
+    } else {
+      await conversationAction('release', conversationCredential)
+      showConversation(false, 'Shared mode requested. Running inference will finish safely.')
+    }
+    try { localStorage.setItem('serendipity-dedicated-preference', String(enable)) } catch {}
+  } catch (error) {
+    showConversation(false, error instanceof Error ? error.message : 'Reservation unavailable.')
+  } finally {
+    dedicatedButton.disabled = false
+    conversationBusy = false
+  }
+})

@@ -62,6 +62,10 @@
             <button class="btn ghost" id="copyJson">Copy JSON</button>
           </div>
 
+          <div class="picker-row">
+            <button class="btn ghost" id="dedicatedMode" type="button" aria-pressed="false">Enable dedicated conversation</button>
+            <p class="hint" id="dedicatedStatus" aria-live="polite">Shared GPU mode. Enable to request a warm conversation window.</p>
+          </div>
           <details class="voice-settings" open><summary>Voice &amp; presets</summary>
             <div class="picker-row"><label>Local voice <select id="voice"><option value="">Choose a local voice</option></select></label><label>Preset <select id="preset"><option value="natural">Natural</option><option value="gentle">Gentle</option><option value="bright">Bright</option><option value="storyteller">Storyteller</option></select></label></div>
             <div class="picker-row"><button class="btn ghost" id="previewVoice" type="button">Preview voice</button><button class="btn ghost" id="readReply" type="button">Read reply</button><button class="btn ghost" id="stopVoice" type="button">Stop</button></div>
