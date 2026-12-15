@@ -218,3 +218,29 @@ check('Serendipity: ask ami deploy the relay', {
   blockedReason: 'That needs a safer review path. I can summarize or draft, but I cannot complete that by voice.',
 })
 console.log('voice-router: explicit character routing and command checks passed')
+
+
+// Speech punctuation, prepositions and explicit grammar are normalized once.
+for (const [phrase, theme] of [
+  ['switch the theme to cyberpunk.', 'cyberpunk'],
+  ['change the theme to lemonade!', 'lemonade'],
+  ['theme to lemonade', 'lemonade'],
+  ['set theme as synthwave', 'synthwave'],
+  ['switch the theme to the cyberpunk theme', 'cyberpunk'],
+  ['set theme to to-the-moon', 'to-the-moon'],
+  ['use the retro theme', 'retro'],
+]) {
+  check('Serendipity: ' + phrase, {
+    domain: 'control', controlTarget: 'theme', controlAction: 'set',
+    controlTheme: theme, requiresConfirmation: false,
+  })
+}
+for (const phrase of ['set theme to', 'switch the theme as', 'theme']) {
+  check('Serendipity: ' + phrase, {
+    domain: 'control', controlTarget: 'theme',
+    controlTheme: undefined, requiresConfirmation: true,
+  })
+}
+check('Serendipity: play a song about theme park', {
+  domain: 'music', musicTarget: 'a song about theme park',
+})

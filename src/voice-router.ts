@@ -165,33 +165,29 @@ export type ParsedControl = {
   theme?: string
 }
 
-const themePatterns = [
-  /\b(?:set|change|switch|make it|use) (?:the )?theme(?: (?:to |as )?(?<theme>[a-z0-9][a-z0-9 _-]*))?$/i,
-  /\b(?:set|change|switch) (?:the theme )?to (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
-  /\buse (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
-  /\btheme (?<theme>[a-z0-9][a-z0-9 _-]*)$/i,
+const themeNameFirstPatterns = [
+  /^(?:set|change|switch) (?:the theme )?to (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
+  /^use (?:the )?(?<theme>[a-z0-9][a-z0-9 _-]*) theme$/i,
 ]
 
 function parseTheme(lowered: string): ParsedControl | undefined {
-  if (!lowered.includes('theme')) return undefined
-  // Require an actual match against one of the theme-setting phrasings below,
-  // not just the bare substring "theme" — otherwise phrases like "play the
-  // fireflies theme" wrongly claim the control/theme domain instead of
-  // falling through to music/chat/etc.
-  let matchedThemePhrasing = false
-  for (const pattern of themePatterns) {
-    const match = pattern.exec(lowered)
-    if (!match) continue
-    matchedThemePhrasing = true
-    const rawTheme = match.groups?.theme?.trim()
-    const theme = slugify(rawTheme)
-    if (theme) return { target: 'theme', action: 'set', theme }
+  const phrase = lowered.replace(/[.!?]+$/, '').trim().replace(/\s+/g, ' ')
+  for (const pattern of themeNameFirstPatterns) {
+    const match = pattern.exec(phrase)
+    if (match) {
+      const theme = slugify(match.groups?.theme)
+      return { target: 'theme', action: 'set', ...(theme ? { theme } : {}) }
+    }
   }
-  if (!matchedThemePhrasing) return undefined
-  // Matched a theme-setting phrasing but could not extract a name — still
-  // claim the domain so the router can ask which theme, instead of falling
-  // through to chat.
-  return { target: 'theme', action: 'set' }
+
+  const command = /^(?:(?:set|change|switch|make it|use) (?:the )?)?theme(?: (?<tail>.*))?$/i.exec(phrase)
+  if (!command) return undefined
+  const raw = (command.groups?.tail ?? '')
+    .replace(/^(?:to|as)(?: |$)/i, '')
+    .replace(/^the(?: |$)/i, '')
+    .trim()
+  const theme = /^[a-z0-9][a-z0-9 _-]*$/i.test(raw) ? slugify(raw) : undefined
+  return { target: 'theme', action: 'set', ...(theme ? { theme } : {}) }
 }
 
 // Recognize front-end control phrasing (animations and themes). Returns
