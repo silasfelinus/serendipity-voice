@@ -257,6 +257,58 @@ using (var leaseClient = new ProtocolClient(leaseHandler))
 }
 Console.WriteLine("Native microphone lease transport checks passed.");
 
+var conversationHandler = new ConversationHandler(token);
+using (var conversationClient = new ProtocolClient(conversationHandler))
+{
+    var id = Guid.NewGuid();
+    try { await conversationClient.ConversationAsync(token, Guid.Empty, "acquire", CancellationToken.None); throw new Exception("Empty reservation ID accepted"); }
+    catch (ArgumentException) { }
+    Check(conversationHandler.Actions.Count == 0, "invalid reservation rejected locally");
+    var acquired = await conversationClient.ConversationAsync(token, id, "acquire", CancellationToken.None);
+    Check(acquired.Requested && acquired.RemainingMs == 30000, "dedicated reservation accepted");
+    var renewed = await conversationClient.ConversationAsync(token, id, "renew", CancellationToken.None);
+    Check(renewed.Requested, "reservation renewed with original ID");
+    var released = await conversationClient.ConversationAsync(token, id, "release", CancellationToken.None);
+    Check(!released.Requested && released.RemainingMs == 0, "shared mode confirmed");
+    Check(conversationHandler.Actions.SequenceEqual(new[] { "acquire", "renew", "release" }), "only explicit reservation operations");
+    Check(conversationHandler.ClientId == id, "reservation identity retained");
+    conversationHandler.BadGrant = true;
+    try { await conversationClient.ConversationAsync(token, id, "acquire", CancellationToken.None); throw new Exception("Invalid reservation grant accepted"); }
+    catch (InvalidDataException) { }
+    conversationHandler.Conflict = true;
+    try { await conversationClient.ConversationAsync(token, id, "renew", CancellationToken.None); throw new Exception("Conflict ignored"); }
+    catch (LocalProtocolException e) when (e.Status == HttpStatusCode.Conflict) { }
+    Check(conversationHandler.Actions.Last() == "renew", "no silent reacquisition");
+}
+Console.WriteLine("Native dedicated conversation protocol checks passed.");
+
+sealed class ConversationHandler(string token) : HttpMessageHandler
+{
+    public List<string> Actions { get; } = [];
+    public Guid ClientId { get; private set; }
+    public bool BadGrant { get; set; }
+    public bool Conflict { get; set; }
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        if (request.RequestUri!.AbsoluteUri != "http://127.0.0.1:4173/api/conversation" ||
+            request.Method != HttpMethod.Post || request.Headers.Authorization?.ToString() != "Bearer " + token)
+            throw new Exception("Invalid reservation transport.");
+        var payload = await request.Content!.ReadAsStringAsync(cancel);
+        using var json = JsonDocument.Parse(payload);
+        var action = json.RootElement.GetProperty("action").GetString()!;
+        var id = json.RootElement.GetProperty("clientId").GetGuid();
+        if (ClientId != Guid.Empty && ClientId != id) throw new Exception("Reservation identity changed.");
+        if (json.RootElement.EnumerateObject().Count() != 2 || payload.Contains(token)) throw new Exception("Unexpected reservation fields.");
+        ClientId = id;
+        Actions.Add(action);
+        var body = JsonSerializer.Serialize(new { requested = action != "release", model = "qwen3:4b", remainingMs = BadGrant ? 60000 : action == "release" ? 0 : 30000 });
+        return new HttpResponseMessage(Conflict ? HttpStatusCode.Conflict : HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+    }
+}
+
 sealed class LeaseHandler : HttpMessageHandler
 {
     private readonly Guid lease = Guid.NewGuid();

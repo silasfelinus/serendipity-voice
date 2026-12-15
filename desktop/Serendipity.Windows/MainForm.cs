@@ -31,6 +31,13 @@ internal sealed class MainForm : Form
     private readonly Button record = new() { Text = "Start recording", AutoSize = true };
     private readonly Button refresh = new() { Text = "Refresh devices", AutoSize = true };
     private readonly Button connect = new() { Text = "Check connection", AutoSize = true };
+    private readonly Button dedicated = new() { Text = "Enable dedicated conversation", AutoSize = true };
+    private readonly Label conversationState = new() { Text = "Shared GPU", AutoSize = true };
+    private readonly System.Windows.Forms.Timer conversationTimer = new() { Interval = 10_000 };
+    private Guid conversationClientId;
+    private string? conversationToken;
+    private bool conversationRequested, conversationBusy;
+    private int conversationGeneration;
     private readonly Button send = new() { Text = "Send reviewed command", AutoSize = true };
     private readonly Button discard = new() { Text = "Discard pending retry", AutoSize = true };
     private readonly Button wake = new() { Text = "Listen for Serendipity", AutoSize = true };
@@ -82,7 +89,7 @@ internal sealed class MainForm : Form
 
         layout.Controls.Add(new Label { Text = "SERENDIPITY", Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
         layout.Controls.Add(new Label { Text = "Private Windows microphone • 127.0.0.1:4173 • no cloud listener", AutoSize = true }, 0, 1);
-        layout.Controls.Add(Row(new Label { Text = "Local client credential:", AutoSize = true }, connect, connection), 0, 2);
+        layout.Controls.Add(Row(new Label { Text = "Local client credential:", AutoSize = true }, connect, connection, dedicated, conversationState), 0, 2);
         layout.Controls.Add(token, 0, 3);
         layout.Controls.Add(Row(new Label { Text = "Kind Robots user session (optional, private):", AutoSize = true }, accountConnect, accountDisconnect, accountState), 0, 4);
         layout.Controls.Add(accountToken, 0, 5);
@@ -139,7 +146,10 @@ internal sealed class MainForm : Form
         speakReplies.CheckedChanged += (_, _) => { if (!speakReplies.Checked) repeatWake.Checked = false; UpdateControls(); };
         routeWake.CheckedChanged += (_, _) => { if (!routeWake.Checked) repeatWake.Checked = false; UpdateControls(); };
         discard.Click += (_, _) => { pending = null; pendingBoot = null; response.Text = "Pending retry discarded. A new send will use a new command ID."; UpdateControls(); };
-        token.TextChanged += (_, _) => connection.Text = "Not connected";
+        token.TextChanged += (_, _) => { connection.Text = "Not connected"; StopConversation(); UpdateControls(); };
+        dedicated.Click += async (_, _) => await ChangeConversation(conversationRequested ? "release" : "acquire");
+        conversationTimer.Tick += async (_, _) => await ChangeConversation("renew");
+        VisibleChanged += (_, _) => { if (!Visible && !IsDisposed) StopConversation(); };
         FormClosing += OnClosing;
         refreshOutputs.Click += (_, _) => RefreshAudioOutputs();
         outputs.SelectedIndexChanged += (_, _) => {
@@ -253,6 +263,8 @@ internal sealed class MainForm : Form
         refresh.Enabled = devices.Enabled;
         send.Enabled = microphoneOpening is null && !releasingMicrophone && microphoneLease is null && pendingDispatch is null && !playingMusic && !sending && !recording && !transcribing && !listening;
         connect.Enabled = idle;
+        dedicated.Enabled = !conversationBusy && (conversationRequested || (Visible && token.Text.Length >= 32 && !token.Text.Any(char.IsWhiteSpace)));
+        dedicated.Text = conversationRequested ? "Return to shared GPU" : "Enable dedicated conversation";
         discard.Enabled = !sending && pending is not null;
         token.Enabled = microphoneOpening is null && microphoneLease is null && !releasingMicrophone && !sending && pending is null && !listening;
         command.ReadOnly = sending || pending is not null || pendingDispatch is not null || listening;
@@ -673,6 +685,89 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void StopConversation()
+    {
+        conversationGeneration++;
+        conversationTimer.Stop();
+        if (!conversationBusy && conversationToken is not null && !exiting && !IsDisposed)
+            _ = ChangeConversation("release");
+    }
+
+    private async Task ChangeConversation(string action)
+    {
+        if (conversationBusy || exiting || IsDisposed) return;
+        if (action == "acquire")
+        {
+            if (!Visible || conversationToken is not null) return;
+            conversationClientId = Guid.NewGuid();
+            conversationToken = token.Text;
+        }
+        if (conversationToken is not string credential) return;
+        var id = conversationClientId;
+        int turn = conversationGeneration;
+        conversationBusy = true;
+        conversationTimer.Stop();
+        UpdateControls();
+
+        async Task<bool> TryRelease()
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                await client.ConversationAsync(credential, id, "release", timeout.Token);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            var grant = await client.ConversationAsync(credential, id, action, timeout.Token);
+            if (exiting || IsDisposed) return;
+            if (action == "release")
+            {
+                conversationRequested = false;
+                conversationState.Text = "Shared mode requested; active inference finishes safely.";
+            }
+            else if (turn != conversationGeneration || !Visible || token.Text != credential)
+            {
+                conversationRequested = false;
+                bool released = await TryRelease();
+                if (!exiting && !IsDisposed)
+                    conversationState.Text = released ? "Shared mode requested." : "Request will expire automatically.";
+            }
+            else
+            {
+                conversationRequested = grant.Requested;
+                conversationState.Text = "Dedicated requested; awaiting safe GPU handoff.";
+                conversationTimer.Start();
+            }
+        }
+        catch
+        {
+            conversationRequested = false;
+            if (!exiting && !IsDisposed)
+            {
+                bool released = action != "release" && await TryRelease();
+                if (!exiting && !IsDisposed)
+                    conversationState.Text = released ? "Dedicated request unavailable; shared mode requested." :
+                        "Request not confirmed; any outstanding reservation expires automatically.";
+            }
+        }
+        finally
+        {
+            if (!conversationRequested)
+            {
+                conversationToken = null;
+                conversationClientId = Guid.Empty;
+            }
+            conversationBusy = false;
+            if (!exiting && !IsDisposed) UpdateControls();
+        }
+    }
+
     private async Task CheckConnection()
     {
         if (sending) return;
@@ -832,6 +927,9 @@ internal sealed class MainForm : Form
             e.Cancel = true; Hide(); return;
         }
         exiting = true;
+        conversationTimer.Stop();
+        conversationTimer.Dispose();
+        conversationToken = null;
         lifetime.Cancel();
         tray.Visible = false;
         tray.Dispose();
