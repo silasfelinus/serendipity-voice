@@ -8,9 +8,9 @@ const bot = (id: number, slug: string, name: string) => ({
   id, slug, name, isPublic: true, isMature: false, isActive: true, prompt: 'must not be returned',
 })
 const first = Array.from({ length: 200 }, (_, i) => bot(i + 1, 'bot-' + i, 'Bot ' + i))
-first[0].isPublic = false
-first[1].isMature = true
-first[2].isActive = false
+first[0]!.isPublic = false
+first[1]!.isMature = true
+first[2]!.isActive = false
 const second = [
   bot(200, 'bot-199', 'Bot 199'),
   bot(201, 'zulu', 'Zulu'),
