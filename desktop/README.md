@@ -170,3 +170,19 @@ for review and explicit confirmation, or send the matching butterflies or
 animations command to the relay (through the speech lease when spoken). An
 unknown, invalid or unreadable alias is reported on screen and never sent to
 the relay. A foreign account or denied session disconnects the account link.
+
+## Automatic delivery of queued local text replies
+
+A confirmed queued TextJob is followed automatically through the original
+request receipt. The client uses authenticated loopback GET requests only,
+validates the matching job ID and confirmation status, and waits for up to
+135 seconds after the initial receipt. The queue acknowledgement is not
+spoken as an answer; only a completed reply is spoken if Speak replies is on.
+Stop audio / turn, mute, closing, or microphone lease loss cancels delivery
+and suppresses stale speech. No canceled or expired request is automatically
+resubmitted; its durable TextJob remains in Kind Robots for inspection.
+Automatically routed wake turns retain their renewable microphone lease while
+capture is stopped, through the response and quiet interval. Typed replies
+acquire the relay's exclusive playback lease before speaking; contention or
+transport failure retains the transcript rather than playing over another
+listener. Real microphone/audio and GPU latency remain hardware tests.

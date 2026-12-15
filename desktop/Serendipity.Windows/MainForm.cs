@@ -54,6 +54,7 @@ internal sealed class MainForm : Form
     private readonly Button stopSpeech = new() { Text = "Stop audio / turn", AutoSize = true };
     private readonly Label speechState = new() { AutoSize = true, Text = "Speech off" };
     private CancellationTokenSource? speakingCancellation;
+    private CancellationTokenSource? replyCancellation;
     private readonly MusicPlayback musicPlayer = new();
     private readonly Button chooseLibrary = new() { Text = "Approve music folder", AutoSize = true };
     private readonly Button playMusic = new() { Text = "Play matched track", AutoSize = true };
@@ -350,6 +351,7 @@ internal sealed class MainForm : Form
     private void CancelCapture()
     {
         generation++;
+        replyCancellation?.Cancel();
         microphoneOpening?.Cancel();
         privateReadCancellation?.Cancel();
         speakingCancellation?.Cancel();
@@ -805,20 +807,53 @@ internal sealed class MainForm : Form
         {
             async Task<VoiceReply?> SendRelay(string text)
             {
-                var health = await client.HealthAsync(token.Text, lifetime.Token);
-                connection.Text = "Connected: " + health.Mode;
-                if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+                using var turn = speechLease is null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)
+                    : CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, speechLease.Lost);
+                replyCancellation = turn;
+                try
                 {
-                    response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
-                    return null;
+                    var credential = token.Text;
+                    var health = await client.HealthAsync(credential, turn.Token);
+                    if (turnGeneration != generation || exiting || IsDisposed || turn.IsCancellationRequested ||
+                        (speechLease is not null && (!speechLease.Valid || speechLease.BootId != health.BootId))) return null;
+                    connection.Text = "Connected: " + health.Mode;
+                    if (pending is not null && (!pending.IsRetryable(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) || pendingBoot != health.BootId))
+                    {
+                        response.Text = "Retry window expired or runtime restarted. The original result is unknown. Discard explicitly before sending again.";
+                        return null;
+                    }
+                    pending ??= CommandEnvelope.Create(text);
+                    pendingBoot ??= health.BootId;
+                    var envelope = pending;
+                    var relayed = speechLease is null
+                        ? await client.SendAsync(credential, envelope, turn.Token)
+                        : await speechLease.SendAsync(envelope, turn.Token);
+                    pending = null; pendingBoot = null;
+                    if (turnGeneration != generation || exiting || IsDisposed || turn.IsCancellationRequested ||
+                        (speechLease is not null && !speechLease.Valid)) return null;
+                    if (relayed.TextJob is not { State: "queued" } job) return relayed;
+                    response.Text = $"Text job {job.Id} accepted. Waiting for the local worker; do not resend.";
+                    speechState.Text = "Waiting for reply...";
+                    try
+                    {
+                        var completed = await client.FollowReplyAsync(credential, envelope.RequestId, relayed, turn.Token);
+                        if (turnGeneration != generation || exiting || IsDisposed || turn.IsCancellationRequested ||
+                            (speechLease is not null && !speechLease.Valid)) return null;
+                        speechState.Text = completed.TextJob?.State == "done" ? "Reply received" : "Text job did not complete";
+                        return completed;
+                    }
+                    catch (Exception)
+                    {
+                        if (!exiting && !IsDisposed && turnGeneration == generation)
+                        {
+                            response.Text = $"Text job {job.Id} was accepted, but reply delivery ended. Check the Text queue; do not resend automatically.";
+                            speechState.Text = "Reply unavailable";
+                        }
+                        return null;
+                    }
                 }
-                pending ??= CommandEnvelope.Create(text);
-                pendingBoot ??= health.BootId;
-                var relayed = speechLease is null
-                    ? await client.SendAsync(token.Text, pending, lifetime.Token)
-                    : await speechLease.SendAsync(pending, lifetime.Token);
-                pending = null; pendingBoot = null;
-                return relayed;
+                finally { replyCancellation = null; }
             }
             VoiceReply DraftReply(AgentDraft draft)
             {
@@ -861,15 +896,33 @@ internal sealed class MainForm : Form
             response.Text = (reply.RequiresConfirmation ? "REVIEW REQUIRED\r\n" : "") +
                 (reply.BlockedReason is null ? "" : "BLOCKED: " + reply.BlockedReason + "\r\n") +
                 reply.SpokenText + "\r\n\r\n" + reply.TranscriptText;
-            if (speakReplies.Checked && turnGeneration == generation && !muted &&
+            if (speakReplies.Checked && (reply.TextJob is null || reply.TextJob.State == "done") && turnGeneration == generation && !muted &&
                 voices.SelectedItem is string voice && outputs.SelectedItem is AudioDestination destination)
             {
-                using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                using var stop = speechLease is null
+                    ? CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)
+                    : CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, speechLease.Lost);
                 speakingCancellation = stop;
-                speechState.Text = "Speaking locally...";
+                speechState.Text = "Preparing local speech...";
                 UpdateControls();
+                var playbackClient = Guid.NewGuid();
+                var playbackCredential = token.Text;
+                PlaybackGrant? playbackGrant = null;
                 try
                 {
+                    if (speechLease is null)
+                    {
+                        long started = Environment.TickCount64;
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                        playbackGrant = await client.AcquirePlaybackAsync(playbackCredential, playbackClient, timeout.Token);
+                        long remaining = started + playbackGrant.RemainingMs - 1000 - Environment.TickCount64;
+                        if (remaining <= 0) throw new InvalidOperationException("Playback lease expired.");
+                        stop.CancelAfter(TimeSpan.FromMilliseconds(remaining));
+                    }
+                    if (stop.IsCancellationRequested || turnGeneration != generation || exiting || IsDisposed ||
+                        (speechLease is not null && !speechLease.Valid)) return;
+                    speechState.Text = "Speaking locally...";
                     speechOutput.Destination = destination;
                     speechOutput.Volume = (int)outputVolume.Value;
                     var audibleReply = OutputPolicy.ReplyFor(reply, destination, shareReplyText.Checked, privateResponse);
@@ -885,9 +938,22 @@ internal sealed class MainForm : Form
                 }
                 catch (OperationCanceledException) { playbackFinished = false; if (!exiting && !IsDisposed) speechState.Text = "Speech interrupted"; }
                 catch { playbackFinished = false; if (!exiting && !IsDisposed) speechState.Text = "Selected audio unavailable; transcript retained. Choose an output explicitly to retry."; }
-                finally { speakingCancellation = null; }
+                finally
+                {
+                    if (playbackGrant is not null)
+                    {
+                        try
+                        {
+                            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                            await client.ReleasePlaybackAsync(playbackCredential, playbackClient, playbackGrant.LeaseId, timeout.Token);
+                        }
+                        catch { /* The relay expires this exact playback reservation. */ }
+                    }
+                    speakingCancellation = null;
+                }
             }
         }
+        catch (OperationCanceledException) { if (!exiting && !IsDisposed && turnGeneration == generation) response.Text = "Turn canceled or connection lost. Check the queue before repeating."; }
         catch (ArgumentException e) { if (!exiting && !IsDisposed) response.Text = e.Message; }
         catch (LocalProtocolException e) when (e.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest)
         {

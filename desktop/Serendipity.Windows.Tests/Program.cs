@@ -282,6 +282,90 @@ using (var conversationClient = new ProtocolClient(conversationHandler))
 }
 Console.WriteLine("Native dedicated conversation protocol checks passed.");
 
+// Confirmed queued receipts are followed by GET, never another command POST.
+var replyHandler = new QueuedReplyHandler(token, command.RequestId);
+using (var replyClient = new ProtocolClient(replyHandler))
+{
+    var initial = new VoiceReply("queued", "queued", false, null, TextJob: new(42, "queued"));
+    Task NoWait(int _, CancellationToken ct) { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }
+    var completed = await replyClient.FollowReplyAsync(token, command.RequestId, initial, CancellationToken.None, NoWait);
+    Check(completed.TextJob?.State == "done" && completed.SpokenText == "completed answer", "terminal reply delivered");
+    Check(replyHandler.Reads == 3, "transient error and queued receipt followed");
+    var id = Guid.NewGuid();
+    var grant = await replyClient.AcquirePlaybackAsync(token, id, CancellationToken.None);
+    Check(grant.LeaseId != Guid.Empty && grant.RemainingMs == 60000, "exclusive typed playback grant");
+    await replyClient.ReleasePlaybackAsync(token, id, grant.LeaseId, CancellationToken.None);
+    Check(replyHandler.PlaybackReleased, "same playback lease released");
+    replyHandler.WrongJob = true;
+    try { await replyClient.FollowReplyAsync(token, command.RequestId, initial, CancellationToken.None, NoWait); throw new Exception("wrong job accepted"); }
+    catch (InvalidDataException) { }
+    replyHandler.WrongJob = false;
+    replyHandler.Expired = true;
+    try { await replyClient.FollowReplyAsync(token, command.RequestId, initial, CancellationToken.None, NoWait); throw new Exception("expired receipt accepted"); }
+    catch (LocalProtocolException e) when (e.Status == HttpStatusCode.NotFound) { }
+    using var canceled = new CancellationTokenSource();
+    canceled.Cancel();
+    int before = replyHandler.Reads;
+    try { await replyClient.FollowReplyAsync(token, command.RequestId, initial, canceled.Token, NoWait); throw new Exception("cancellation ignored"); }
+    catch (OperationCanceledException) { }
+    Check(replyHandler.Reads == before, "canceled turn never reads");
+    int speechCalls = speaker.Calls;
+    Check(!await SpeechTurn.SpeakReceiptAsync(speaker, "Test voice", initial, CancellationToken.None), "queued acknowledgement is not spoken");
+    Check(speaker.Calls == speechCalls, "no speech before completion");
+    Check(!SpeechTurn.CanRearm(initial, true, true, true, false, true), "queued receipt cannot rearm");
+    Check(!SpeechTurn.CanRearm(initial with { TextJob = new(42, "failed") }, true, true, true, false, true), "failed receipt cannot rearm");
+}
+Console.WriteLine("Native queued reply and playback ownership checks passed.");
+
+sealed class QueuedReplyHandler(string token, Guid requestId) : HttpMessageHandler
+{
+    private readonly Guid playback = Guid.NewGuid();
+    private Guid playbackClient;
+    public int Reads { get; private set; }
+    public bool WrongJob { get; set; }
+    public bool Expired { get; set; }
+    public bool PlaybackReleased { get; private set; }
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        if (request.RequestUri!.GetLeftPart(UriPartial.Authority) != "http://127.0.0.1:4173" ||
+            request.Headers.Authorization?.ToString() != "Bearer " + token)
+            throw new Exception("Wrong reply transport.");
+        HttpResponseMessage Result(HttpStatusCode status, string body) => new(status)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        var path = request.RequestUri.AbsolutePath;
+        if (path == "/api/replies/" + requestId.ToString("D") && request.Method == HttpMethod.Get)
+        {
+            Reads++;
+            if (Expired) return Result(HttpStatusCode.NotFound, "{}");
+            if (Reads == 1) return Result(HttpStatusCode.ServiceUnavailable, "{}");
+            var state = Reads == 2 ? "queued" : "done";
+            return Result(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                spokenText = state == "done" ? "completed answer" : "waiting",
+                transcriptText = state, requiresConfirmation = false,
+                textJob = new { id = WrongJob ? 99 : 42, state }
+            }));
+        }
+        if (request.Method != HttpMethod.Post ||
+            path is not ("/api/playback/acquire" or "/api/playback/release"))
+            throw new Exception("Unexpected route; reply follow must never enqueue.");
+        using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancel));
+        var data = json.RootElement;
+        var id = data.GetProperty("clientId").GetGuid();
+        if (path.EndsWith("acquire"))
+        {
+            playbackClient = id;
+            return Result(HttpStatusCode.OK, JsonSerializer.Serialize(new { leaseId = playback, remainingMs = 60000 }));
+        }
+        if (id != playbackClient || data.GetProperty("leaseId").GetGuid() != playback)
+            throw new Exception("Playback identity changed.");
+        PlaybackReleased = true;
+        return Result(HttpStatusCode.OK, """{"released":true}""");
+    }
+}
+
 sealed class ConversationHandler(string token) : HttpMessageHandler
 {
     public List<string> Actions { get; } = [];
