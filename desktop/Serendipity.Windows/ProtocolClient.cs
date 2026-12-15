@@ -23,6 +23,7 @@ public sealed record CommandEnvelope(string Text, Guid RequestId, long CreatedAt
 }
 
 public sealed record RuntimeHealth(int ProtocolVersion, string BootId, string Mode);
+public sealed record ConversationGrant(bool Requested, string Model, int RemainingMs);
 public sealed record MusicOffer(string Title, string RelativePath, string LibraryRoot);
 public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason, MusicOffer? Music = null);
 
@@ -71,6 +72,19 @@ public sealed class ProtocolClient : IDisposable
         if (health.ProtocolVersion != 1 || string.IsNullOrWhiteSpace(health.BootId))
             throw new InvalidDataException("Unsupported local runtime protocol.");
         return health;
+    }
+
+    public async Task<ConversationGrant> ConversationAsync(string token, Guid clientId, string action, CancellationToken cancel)
+    {
+        if (clientId == Guid.Empty || action is not ("acquire" or "renew" or "release"))
+            throw new ArgumentException("Invalid conversation reservation request.");
+        using var request = Request(HttpMethod.Post, "api/conversation", token);
+        request.Content = JsonContent.Create(new { clientId, action });
+        var grant = await Read<ConversationGrant>(request, cancel);
+        if (string.IsNullOrWhiteSpace(grant.Model) || grant.RemainingMs < 0 || grant.RemainingMs > 30_000 ||
+            (action == "release" ? grant.Requested || grant.RemainingMs != 0 : !grant.Requested || grant.RemainingMs <= 0))
+            throw new InvalidDataException("Invalid conversation reservation receipt.");
+        return grant;
     }
 
     public async Task<VoiceReply> SendAsync(string token, CommandEnvelope envelope, CancellationToken cancel = default)
