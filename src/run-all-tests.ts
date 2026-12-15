@@ -9,6 +9,7 @@ import './chat-submit.test.js'
 import './project-work-status.test.js'
 import './voice-bridge.test.js'
 
+await import('./character-catalog.test.js')
 await import('./local-server.test.js')
 await import('./project-http.test.js')
 await import('./dream-context.test.js')

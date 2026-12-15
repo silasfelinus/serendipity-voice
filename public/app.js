@@ -127,15 +127,30 @@ document.querySelector('#stopVoice').addEventListener('click', () => stopPlaybac
 token.addEventListener('input', () => stopPlayback('Credential changed; playback stopped.'))
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPlayback() })
 window.addEventListener('pagehide', () => stopPlayback())
-document.querySelector('#loadCharacters').addEventListener('click', async () => {
+const loadCharacters = document.querySelector('#loadCharacters')
+let catalogGeneration = 0
+token.addEventListener('input', () => { catalogGeneration++ })
+loadCharacters.addEventListener('click', async () => {
+  const turn = ++catalogGeneration
+  const credential = token.value
+  loadCharacters.disabled = true
+  setStatus('Loading all public characters…')
   try {
-    const response = await fetch('/api/characters', { headers: { authorization: 'Bearer ' + token.value } })
-    if (!response.ok) throw Error('Could not load the public character catalog. Check the local credential and connection.')
+    const response = await fetch('/api/characters', {
+      headers: { authorization: 'Bearer ' + credential }, signal: AbortSignal.timeout(35000),
+    })
+    if (!response.ok) throw Error('Complete character catalog unavailable. Check the credential or retry the load.')
     const result = await response.json()
+    if (turn !== catalogGeneration || token.value !== credential) return
+    if (!Array.isArray(result.characters)) throw Error('Invalid character catalog.')
+    const previous = character.value
     character.replaceChildren(new Option('Default assistant / commands', ''))
     for (const item of result.characters) character.add(new Option(item.name, item.slug))
+    if ([...character.options].some(option => option.value === previous)) character.value = previous
     setStatus(result.characters.length + ' public characters available.')
-  } catch (error) { setStatus(error instanceof Error ? error.message : 'Catalog unavailable.') }
+  } catch (error) {
+    if (turn === catalogGeneration) setStatus(error instanceof Error ? error.message : 'Catalog unavailable.')
+  } finally { loadCharacters.disabled = false }
 })
 
 let latestResult = null
