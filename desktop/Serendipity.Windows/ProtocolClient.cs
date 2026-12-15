@@ -25,7 +25,9 @@ public sealed record CommandEnvelope(string Text, Guid RequestId, long CreatedAt
 public sealed record RuntimeHealth(int ProtocolVersion, string BootId, string Mode);
 public sealed record ConversationGrant(bool Requested, string Model, int RemainingMs);
 public sealed record MusicOffer(string Title, string RelativePath, string LibraryRoot);
-public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason, MusicOffer? Music = null);
+public sealed record TextJobReceipt(long Id, string State);
+public sealed record PlaybackGrant(Guid LeaseId, int RemainingMs);
+public sealed record VoiceReply(string SpokenText, string TranscriptText, bool RequiresConfirmation, string? BlockedReason, MusicOffer? Music = null, TextJobReceipt? TextJob = null);
 
 public sealed class LocalProtocolException(HttpStatusCode status) : Exception($"Local runtime returned HTTP {(int)status}.")
 {
@@ -87,14 +89,70 @@ public sealed class ProtocolClient : IDisposable
         return grant;
     }
 
+    private static VoiceReply CheckReply(VoiceReply reply)
+    {
+        if (reply.SpokenText is null || reply.TranscriptText is null ||
+            (reply.TextJob is { } job && (job.Id <= 0 || job.State is not ("queued" or "done" or "failed" or "unknown"))))
+            throw new InvalidDataException("Invalid command receipt.");
+        return reply;
+    }
+
+    public async Task<VoiceReply> FollowReplyAsync(string token, Guid requestId, VoiceReply initial,
+        CancellationToken cancel, Func<int, CancellationToken, Task>? delay = null)
+    {
+        if (requestId == Guid.Empty || CheckReply(initial).TextJob is not { State: "queued" } job)
+            throw new ArgumentException("A confirmed queued receipt is required.");
+        using var window = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        window.CancelAfter(TimeSpan.FromSeconds(135));
+        var wait = delay ?? ((ms, ct) => Task.Delay(ms, ct));
+        while (true)
+        {
+            window.Token.ThrowIfCancellationRequested();
+            await wait(1100, window.Token);
+            window.Token.ThrowIfCancellationRequested();
+            VoiceReply reply;
+            try
+            {
+                using var request = Request(HttpMethod.Get, "api/replies/" + requestId.ToString("D"), token);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(window.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                reply = CheckReply(await Read<VoiceReply>(request, timeout.Token));
+            }
+            catch (HttpRequestException) when (!window.IsCancellationRequested) { continue; }
+            catch (LocalProtocolException e) when ((int)e.Status >= 500 && !window.IsCancellationRequested) { continue; }
+            catch (OperationCanceledException) when (!window.IsCancellationRequested) { continue; }
+            window.Token.ThrowIfCancellationRequested();
+            if (reply.TextJob?.Id != job.Id || reply.RequiresConfirmation != initial.RequiresConfirmation ||
+                reply.BlockedReason != initial.BlockedReason || reply.Music != initial.Music)
+                throw new InvalidDataException("Reply no longer matches its original receipt.");
+            if (reply.TextJob.State != "queued") return reply;
+        }
+    }
+
+    public async Task<PlaybackGrant> AcquirePlaybackAsync(string token, Guid clientId, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/playback/acquire", token);
+        request.Content = JsonContent.Create(new { clientId });
+        var grant = await Read<PlaybackGrant>(request, cancel);
+        if (grant.LeaseId == Guid.Empty || grant.RemainingMs is <= 1000 or > 60000)
+            throw new InvalidDataException("Invalid playback receipt.");
+        return grant;
+    }
+
+    public async Task ReleasePlaybackAsync(string token, Guid clientId, Guid leaseId, CancellationToken cancel)
+    {
+        using var request = Request(HttpMethod.Post, "api/playback/release", token);
+        request.Content = JsonContent.Create(new { clientId, leaseId });
+        using var response = await http.SendAsync(request, cancel);
+        if (!response.IsSuccessStatusCode) throw new LocalProtocolException(response.StatusCode);
+    }
+
     public async Task<VoiceReply> SendAsync(string token, CommandEnvelope envelope, CancellationToken cancel = default)
     {
         using var request = Request(HttpMethod.Post, "api/handle", token);
         request.Content = JsonContent.Create(envelope);
         var reply = await Read<VoiceReply>(request, cancel);
-        if (reply.SpokenText is null || reply.TranscriptText is null)
-            throw new InvalidDataException("Invalid command receipt.");
-        return reply;
+        return CheckReply(reply);
     }
 
     private static ListenerGrant CheckGrant(ListenerGrant grant)
@@ -135,9 +193,7 @@ public sealed class ProtocolClient : IDisposable
         request.Content = JsonContent.Create(new { identity.ClientId, identity.Source, identity.LeaseId,
             envelope.Text, envelope.RequestId, envelope.CreatedAt });
         var reply = await Read<VoiceReply>(request, cancel);
-        if (reply.SpokenText is null || reply.TranscriptText is null)
-            throw new InvalidDataException("Invalid speech command receipt.");
-        return reply;
+        return CheckReply(reply);
     }
 
     public void Dispose() => http.Dispose();

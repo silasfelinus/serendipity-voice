@@ -104,7 +104,8 @@ public static class SpeechTurn
     public static async Task<bool> SpeakReceiptAsync(
         ISpeechOutput output, string voice, VoiceReply reply, CancellationToken cancel)
     {
-        if (cancel.IsCancellationRequested || string.IsNullOrWhiteSpace(voice)) return false;
+        if (cancel.IsCancellationRequested || string.IsNullOrWhiteSpace(voice) ||
+            (reply.TextJob is { State: not "done" })) return false;
         var text = TextFor(reply);
         if (string.IsNullOrWhiteSpace(text)) return false;
         return await output.SpeakAsync(voice, text, cancel) && !cancel.IsCancellationRequested;
@@ -112,7 +113,7 @@ public static class SpeechTurn
 
     public static bool CanRearm(VoiceReply? receipt, bool playbackFinished, bool requested,
         bool stillArmed, bool muted, bool sameGeneration)
-        => receipt is not null && !receipt.RequiresConfirmation
+        => receipt is not null && (receipt.TextJob is null || receipt.TextJob.State == "done") && !receipt.RequiresConfirmation
             && string.IsNullOrWhiteSpace(receipt.BlockedReason)
             && playbackFinished && requested && stillArmed && !muted && sameGeneration;
 }
