@@ -3,6 +3,8 @@ using System.Threading.Channels;
 
 namespace Serendipity.Windows;
 
+public sealed record WakeNotice(string Message, long? ArmedUntil = null);
+
 // One selected microphone, one CPU speech worker, at most one queued clip.
 // No audio files, cloud API, or independent GPU consumer.
 public sealed class WakeListener : IDisposable
@@ -14,12 +16,12 @@ public sealed class WakeListener : IDisposable
         new BoundedChannelOptions(1) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource cancel = new();
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly IProgress<string> status;
+    private readonly IProgress<WakeNotice> status;
     private readonly Func<bool> ownsMicrophone;
     private int stopRequested;
     public Task<string?> Completion { get; }
 
-    public WakeListener(int index, IProgress<string> status, Func<bool>? ownsMicrophone = null)
+    public WakeListener(int index, IProgress<WakeNotice> status, Func<bool>? ownsMicrophone = null)
     {
         this.status = status;
         this.ownsMicrophone = ownsMicrophone ?? (() => true);
@@ -94,12 +96,15 @@ public sealed class WakeListener : IDisposable
                     if (cancel.IsCancellationRequested || !ownsMicrophone()) return null;
                     var speech = LocalSpeech.Recognize(clip.Pcm);
                     if (cancel.IsCancellationRequested || !ownsMicrophone()) return null;
+                    bool wasArmed = phrase.ArmedUntil.HasValue;
                     var decision = phrase.Accept(speech, clip.StartedAt, clip.EndedAt);
                     if (decision.Outcome == WakeOutcome.Command) return decision.Command;
                     if (decision.Outcome == WakeOutcome.WaitingForCommand)
-                        status.Report("Wake heard. Say your command within six seconds.");
+                        status.Report(new("Wake heard. Say your command within seven seconds.", phrase.ArmedUntil));
                     else if (decision.Outcome == WakeOutcome.Expired)
-                        status.Report("Wake expired. Listening for Serendipity again.");
+                        status.Report(new("Wake expired. Listening for Serendipity again."));
+                    else if (wasArmed)
+                        status.Report(new("Command not clear. Say Serendipity again."));
                 }
                 finally { Array.Clear(clip.Pcm); }
             }

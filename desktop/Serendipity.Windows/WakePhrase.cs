@@ -9,9 +9,10 @@ public sealed record WakeDecision(WakeOutcome Outcome, string? Command = null);
 // One wake opens one bounded command window; no persistent voice identity.
 public sealed class WakePhrase
 {
-    public const long FollowUpMilliseconds = 6000;
+    public const long FollowUpMilliseconds = 7000;
     public const float MinimumConfidence = 0.70f;
     private long? armedUntil;
+    public long? ArmedUntil => armedUntil;
     private static readonly Regex Prefix = new(
         @"^serendipity(?=$|[\s,:;.!?—-])[\s,:;.!?—-]*",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -20,8 +21,10 @@ public sealed class WakePhrase
 
     public WakeDecision Accept(SpeechText speech, long startedAt, long endedAt)
     {
-        bool expired = armedUntil is long deadline && startedAt > deadline;
-        if (expired) armedUntil = null;
+        bool expired = armedUntil is long deadline && startedAt >= deadline;
+        bool followUp = !expired && armedUntil.HasValue;
+        // Every finalized utterance consumes the old window, even if unclear.
+        armedUntil = null;
         if (!float.IsFinite(speech.Confidence) || speech.Confidence < MinimumConfidence)
             return new(expired ? WakeOutcome.Expired : WakeOutcome.Ignored);
 
@@ -39,11 +42,8 @@ public sealed class WakePhrase
             return Command(task);
         }
 
-        if (armedUntil is long until && startedAt <= until && HasCommand(text))
-        {
-            armedUntil = null;
+        if (followUp && HasCommand(text))
             return Command(text);
-        }
         return new(expired ? WakeOutcome.Expired : WakeOutcome.Ignored);
     }
 

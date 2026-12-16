@@ -57,6 +57,20 @@ Check(wakePhrase.Accept(new("Serendipity", .91f), 20000, 21000).Outcome == WakeO
 Check(wakePhrase.Accept(new("unrelated conversation", .99f), 28000, 29000).Outcome == WakeOutcome.Expired, "follow-up timeout");
 Check(wakePhrase.Accept(new("another phrase", .99f), 29000, 30000).Outcome == WakeOutcome.Ignored, "no stale wake");
 Check(wakePhrase.Accept(new("Serendipity: ...", .99f), 31000, 32000).Outcome == WakeOutcome.WaitingForCommand, "punctuation is not a command");
+Check(wakePhrase.ArmedUntil == 39000, "seven-second capture-clock deadline");
+Check(wakePhrase.Accept(new("unclear command", .20f), 33000, 34000).Outcome == WakeOutcome.Ignored, "unclear follow-up consumes wake");
+Check(wakePhrase.ArmedUntil is null, "unclear command disarms");
+Check(wakePhrase.Accept(new("unrelated conversation", .99f), 35000, 36000).Outcome == WakeOutcome.Ignored, "no passive command after unclear follow-up");
+Check(wakePhrase.Accept(new("Serendipity", .99f), 40000, 41000).Outcome == WakeOutcome.WaitingForCommand, "rearm explicitly");
+Check(wakePhrase.Accept(new("switch the theme to cyberpunk", .99f), 47999, 49000).Command ==
+    "Serendipity: switch the theme to cyberpunk", "capture started before deadline may finish after deadline");
+Check(wakePhrase.ArmedUntil is null, "successful follow-up disarms");
+Check(wakePhrase.Accept(new("another command", .99f), 49000, 50000).Outcome == WakeOutcome.Ignored, "one-shot follow-up");
+Check(wakePhrase.Accept(new("Serendipity", .99f), 51000, 52000).Outcome == WakeOutcome.WaitingForCommand, "wake before boundary");
+Check(wakePhrase.Accept(new("not a command", .99f), 59000, 60000).Outcome == WakeOutcome.Expired, "exact deadline expired");
+Check(wakePhrase.Accept(new("Serendipity", .99f), 61000, 62000).Outcome == WakeOutcome.WaitingForCommand, "wake before punctuation");
+Check(wakePhrase.Accept(new("...", .99f), 63000, 64000).Outcome == WakeOutcome.Ignored, "empty follow-up consumes wake");
+Check(wakePhrase.Accept(new("passive conversation", .99f), 65000, 66000).Outcome == WakeOutcome.Ignored, "no command after empty follow-up");
 
 using (var segmenter = new SpeechSegmenter())
 {
