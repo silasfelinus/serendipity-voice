@@ -42,7 +42,7 @@ internal sealed class MainForm : Form
     private readonly Button discard = new() { Text = "Discard pending retry", AutoSize = true };
     private readonly Button wake = new() { Text = "Listen for Serendipity", AutoSize = true };
     private readonly CheckBox routeWake = new() { Text = "Automatically route recognized wake commands", AutoSize = true };
-    private readonly System.Windows.Forms.Timer wakeNoticeTimer = new() { Interval = 6000 };
+    private readonly System.Windows.Forms.Timer wakeNoticeTimer = new() { Interval = (int)WakePhrase.FollowUpMilliseconds };
     private readonly LocalSpeechOutput speechOutput = new();
     private readonly ComboBox outputs = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230, AccessibleName = "Audio output destination" };
     private readonly Button refreshOutputs = new() { Text = "Refresh outputs", AutoSize = true };
@@ -435,12 +435,22 @@ internal sealed class MainForm : Form
         {
             if (!lease.Valid) throw new InvalidOperationException("Microphone ownership lost.");
             int listeningGeneration = ++generation;
-            var progress = new Progress<string>(message =>
+            var progress = new Progress<WakeNotice>(notice =>
             {
-                if (exiting || listeningGeneration != generation || listener is null) return;
-                micState.Text = message;
+                if (exiting || listeningGeneration != generation || listener is null || !lease.Valid) return;
                 wakeNoticeTimer.Stop();
-                if (message.StartsWith("Wake heard", StringComparison.Ordinal)) wakeNoticeTimer.Start();
+                if (notice.ArmedUntil is long deadline)
+                {
+                    long remaining = deadline - Environment.TickCount64;
+                    if (remaining <= 0)
+                    {
+                        micState.Text = "Wake window ended. Listening locally for Serendipity.";
+                        return;
+                    }
+                    wakeNoticeTimer.Interval = (int)Math.Min(remaining, WakePhrase.FollowUpMilliseconds);
+                    wakeNoticeTimer.Start();
+                }
+                micState.Text = notice.Message;
             });
             listener = new WakeListener(device.Index, progress, () => lease.Valid);
             micState.Text = "Listening locally for Serendipity. Stop or mute at any time.";
