@@ -39,6 +39,15 @@ npm ci
 .\scripts\register-serendipity-logon.ps1 -Pm2Home C:\ProgramData\pm2\home -Apply
 ```
 
+Signed-in Kind Robots admins connect without the local token: the relay
+checks the page's own Kind Robots session against
+`SERENDIPITY_KIND_ROBOTS_BASE_URL` `/api/users/me` and accepts only an active
+human ADMIN session (cached 60 s by digest, never stored or logged). Point that
+URL at the Kind Robots the browser signs in to (https://kindrobots.org, or the
+loopback instance on the same host) and keep that origin in
+`SERENDIPITY_ALLOWED_ORIGINS`. `SERENDIPITY_KR_SESSION_AUTH=false` turns it off;
+the local token keeps working either way, for the desktop client and Family.
+
 Configure the local token in the runtime's private .env before applying; no
 credential values are printed. Port 4173 is required for the desktop client.
 The script refuses absent/stale daemon PID, missing shared neighbors,
