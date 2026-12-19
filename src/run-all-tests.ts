@@ -11,6 +11,7 @@ import './voice-bridge.test.js'
 
 await import('./character-catalog.test.js')
 await import('./local-server.test.js')
+await import('./kr-session.test.js')
 await import('./project-http.test.js')
 await import('./dream-context.test.js')
 

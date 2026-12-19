@@ -11,6 +11,7 @@ import { listPublicCharacters } from './character-catalog.js'
 import { readQueuedChatReply } from './chat-submit.js'
 import { ConversationReservation, ConversationError, conversationRequestPath } from './conversation-reservation.js'
 import type { VoiceResponse } from './voice-response.js'
+import type { SessionVerifier } from './kr-session.js'
 
 const MAX_BODY = 16 * 1024
 const WINDOW_MS = 5 * 60_000
@@ -49,14 +50,19 @@ function cursor(url: URL): number {
   return n
 }
 
-type Options = { token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike; conversationPath?: string }
+type Options = {
+  token: string; origins?: string[]; config: RuntimeConfig; fetchImpl?: FetchLike; conversationPath?: string
+  /** Optional: also accept a signed-in Kind Robots admin session as the bearer. */
+  verifySession?: SessionVerifier
+}
 type Receipt = {
   fingerprint: string; expires: number; result: Promise<unknown>; origin: string | undefined
   followup?: Promise<VoiceResponse>; nextRead?: number; terminal?: VoiceResponse
 }
 
 export function createLocalServer(options: Options) {
-  const enabled = options.token.length >= 32 && options.token !== options.config.krServiceToken
+  const tokenEnabled = options.token.length >= 32 && options.token !== options.config.krServiceToken
+  const enabled = tokenEnabled || Boolean(options.verifySession)
   const digest = hash(options.token)
   const bootId = randomUUID()
   const listener = new ListenerLease()
@@ -155,7 +161,12 @@ export function createLocalServer(options: Options) {
         }
         if (!enabled) throw new HttpError(503, 'Local authentication is not configured')
         const auth = req.headers.authorization ?? ''
-        if (!auth.startsWith('Bearer ') || !timingSafeEqual(hash(auth.slice(7)), digest)) throw new HttpError(401, 'Authentication required')
+        const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+        const localKey = tokenEnabled && !!bearer && timingSafeEqual(hash(bearer), digest)
+        // The KR session path is for the approved browser page only: a request
+        // from an unlisted origin was already refused above.
+        if (!localKey && !(bearer && options.verifySession && await options.verifySession(bearer)))
+          throw new HttpError(401, 'Authentication required')
         if (UUID.test(replyId)) return send(res, 200, await followReply(replyId, origin ?? 'http://' + host))
         if (path === '/api/health') return send(res, 200, { protocolVersion: 1, bootId, characterQuestionRouting: true, mode: config.enableChat ? 'local-text' : 'draft-only' })
         if (path === '/api/characters') {
